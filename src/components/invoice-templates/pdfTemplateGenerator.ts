@@ -465,22 +465,36 @@ export const generateTemplateInvoicePDF = (
     currentY = 20;
   }
 
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(leftMargin, currentY, contentWidth, 16, 2, 2, 'FD');
+  const hasBankDetails = Boolean(
+    (data.bankName && data.bankName.trim()) ||
+    (data.accountNumber && data.accountNumber.trim()) ||
+    (data.ifscCode && data.ifscCode.trim())
+  );
 
-  doc.setFont(fontFamily, 'bold');
-  doc.setFontSize(7.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text("REMITTANCE ADVICE / BANK DETAILS", leftMargin + 3, currentY + 4.5);
+  if (hasBankDetails) {
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(leftMargin, currentY, contentWidth, 16, 2, 2, 'FD');
 
-  doc.setFont(fontFamily, 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(15, 23, 42);
-  const bankDetails = `Bank: ${data.bankName || 'HDFC Bank'}   |   A/C: ${data.accountNumber || 'XXXXXXXX'} (${data.accountType || 'Current'})   |   IFSC: ${data.ifscCode || 'HDFC0001234'}   |   Mode: ${formattedMethod}`;
-  doc.text(bankDetails, leftMargin + 3, currentY + 10.5);
+    doc.setFont(fontFamily, 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text("REMITTANCE ADVICE / BANK DETAILS", leftMargin + 3, currentY + 4.5);
 
-  currentY += 22;
+    doc.setFont(fontFamily, 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(15, 23, 42);
+    const parts: string[] = [];
+    if (data.bankName && data.bankName.trim()) parts.push(`Bank: ${data.bankName.trim()}`);
+    if (data.accountNumber && data.accountNumber.trim()) {
+      parts.push(`A/C: ${data.accountNumber.trim()}${data.accountType ? ` (${data.accountType.trim()})` : ''}`);
+    }
+    if (data.ifscCode && data.ifscCode.trim()) parts.push(`IFSC: ${data.ifscCode.trim()}`);
+    if (formattedMethod) parts.push(`Mode: ${formattedMethod}`);
+    doc.text(parts.join('   |   '), leftMargin + 3, currentY + 10.5);
+
+    currentY += 22;
+  }
 
   // Notes & Sign-off
   if (data.notes) {

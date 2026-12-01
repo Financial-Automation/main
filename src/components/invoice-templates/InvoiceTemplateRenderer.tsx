@@ -572,28 +572,40 @@ export const InvoiceTemplateRenderer: React.FC<InvoiceTemplateRendererProps> = (
                 )}
               </div>
 
-              {(data.bankName || data.accountNumber) && (
+              {Boolean(
+                (data.bankName && data.bankName.trim()) ||
+                (data.accountNumber && data.accountNumber.trim()) ||
+                (data.ifscCode && data.ifscCode.trim())
+              ) && (
                 <div className="pt-2 border-t border-slate-200/80 text-[11px] text-slate-650">
                   <span className="font-bold uppercase text-[10px] text-slate-500 block mb-1">
                     BANKING DETAILS / REMITTANCE ADVICE
                   </span>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <div>
-                      <span className="text-slate-400 block text-[9px]">Bank Name</span>
-                      <span className="font-medium text-slate-800">{data.bankName}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block text-[9px]">Account Type</span>
-                      <span className="font-medium text-slate-800">{data.accountType || 'Current'}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block text-[9px]">Account Number</span>
-                      <span className="font-mono font-medium text-slate-800">{data.accountNumber}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block text-[9px]">IFSC Code</span>
-                      <span className="font-mono font-medium text-slate-800">{data.ifscCode}</span>
-                    </div>
+                    {data.bankName && data.bankName.trim() && (
+                      <div>
+                        <span className="text-slate-400 block text-[9px]">Bank Name</span>
+                        <span className="font-medium text-slate-800">{data.bankName.trim()}</span>
+                      </div>
+                    )}
+                    {data.accountType && data.accountType.trim() && (
+                      <div>
+                        <span className="text-slate-400 block text-[9px]">Account Type</span>
+                        <span className="font-medium text-slate-800">{data.accountType.trim()}</span>
+                      </div>
+                    )}
+                    {data.accountNumber && data.accountNumber.trim() && (
+                      <div>
+                        <span className="text-slate-400 block text-[9px]">Account Number</span>
+                        <span className="font-mono font-medium text-slate-800">{data.accountNumber.trim()}</span>
+                      </div>
+                    )}
+                    {data.ifscCode && data.ifscCode.trim() && (
+                      <div>
+                        <span className="text-slate-400 block text-[9px]">IFSC Code</span>
+                        <span className="font-mono font-medium text-slate-800">{data.ifscCode.trim()}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

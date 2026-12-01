@@ -381,11 +381,11 @@ export const normalizeInvoiceData = (raw: any): NormalizedInvoiceData => {
     balanceDue,
     paymentMethod: raw.saleType || raw.paymentMethod || 'cash',
 
-    bankName: raw.bankName || 'HDFC Bank',
-    accountType: raw.accountType || 'Current',
-    accountNumber: raw.accountNumber || '50200088991122',
-    ifscCode: raw.ifscCode || 'HDFC0001234',
-    authorisedSignature: raw.authorisedSignature || undefined,
+    bankName: raw.bankName?.trim() || undefined,
+    accountType: raw.accountType?.trim() || undefined,
+    accountNumber: raw.accountNumber?.trim() || undefined,
+    ifscCode: raw.ifscCode?.trim() || undefined,
+    authorisedSignature: raw.authorisedSignature?.trim() || undefined,
 
     notes: raw.notes || undefined,
     termsAndConditions: raw.termsAndConditions || undefined
