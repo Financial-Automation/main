@@ -6,7 +6,7 @@ import {
   checkModuleAccess
 } from "../backend/utils/authMiddleware.js";
 
-const TEST_SECRET = "fallback_jwt_secret_2024_finance_app";
+const TEST_SECRET = process.env.JWT_SECRET || "fallback_jwt_secret_2024_finance_app";
 process.env.JWT_SECRET = TEST_SECRET;
 
 function createMockRes() {

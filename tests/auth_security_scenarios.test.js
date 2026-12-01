@@ -116,7 +116,7 @@ async function runAuthSecurityScenarios() {
     });
     const User = mongoose.models.User || mongoose.model("User", userSchema);
 
-    const JWT_SECRET = "security_test_jwt_secret_2026";
+    const JWT_SECRET = process.env.JWT_SECRET || "security_test_jwt_secret_2026";
     const ADMIN_PASS = "AdminSecurePass_123!";
     const STORE_PASS = "StoreSecurePass_456!";
     const hashedAdminPass = await bcrypt.hash(ADMIN_PASS, 10);
