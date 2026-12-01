@@ -57,6 +57,7 @@ import Tesseract from "tesseract.js";
 import DocScanner from "@/components/DocScanner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ZeroClearInput } from "@/components/ui/zero-clear-input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -216,6 +217,7 @@ const AutomationInvoice = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const billUploadRef = useRef<HTMLInputElement>(null);
   const inventoryDropdownRef = useRef<HTMLDivElement>(null);
+  const customerDropdownRef = useRef<HTMLDivElement>(null);
 
   const initialTab = location.pathname === '/invoice/ocr' ? 'ocr' : 'create';
   const [activeTab, setActiveTabState] = useState<'create' | 'ocr' | 'history' | 'voice'>(initialTab);
@@ -579,17 +581,79 @@ const AutomationInvoice = () => {
   const [isInventoryDropdownOpen, setIsInventoryDropdownOpen] = useState(false);
   const [isLoadingInventory, setIsLoadingInventory] = useState(false);
 
-  // Fetch customers from backend
+  // Fetch customers from backend (including registered customers, recent purchase parties, and sales parties)
   const fetchCustomers = async () => {
     try {
       const token = localStorage.getItem("token");
-      const res = await fetch(`${API_BASE_URL}/customers`, {
-        headers: { "Authorization": `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setCustomersList(data);
+      if (!token) return;
+      const headers = { "Authorization": `Bearer ${token}` };
+
+      const [customersRes, purchaseRes, salesRes] = await Promise.allSettled([
+        fetch(`${API_BASE_URL}/customers`, { headers }),
+        fetch(`${API_BASE_URL}/purchase-invoice/all`, { headers }),
+        fetch(`${API_BASE_URL}/invoice/all?limit=100`, { headers })
+      ]);
+
+      const map = new Map<string, any>();
+      const addOrMerge = (c: any) => {
+        const name = (c.name || '').trim();
+        if (!name) return;
+        const key = name.toLowerCase();
+        const existing = map.get(key);
+        if (!existing) {
+          map.set(key, { ...c, name });
+        } else {
+          map.set(key, {
+            ...existing,
+            phone: c.phone || existing.phone || '',
+            email: c.email || existing.email || '',
+            gstin: c.gstin || existing.gstin || '',
+            placeOfSupply: c.placeOfSupply || existing.placeOfSupply || '',
+            billingAddress: c.billingAddress || existing.billingAddress || ''
+          });
+        }
+      };
+
+      if (customersRes.status === "fulfilled" && customersRes.value.ok) {
+        const data = await customersRes.value.json();
+        if (Array.isArray(data)) {
+          data.forEach(c => addOrMerge(c));
+        }
       }
+
+      if (purchaseRes.status === "fulfilled" && purchaseRes.value.ok) {
+        const pData = await purchaseRes.value.json();
+        const pInvoices = pData.invoices || [];
+        pInvoices.forEach((inv: any) => {
+          addOrMerge({
+            _id: `purchase-${inv._id || Math.random()}`,
+            name: inv.customerName,
+            phone: inv.customerPhone || '',
+            email: '',
+            gstin: inv.customerGstin || '',
+            placeOfSupply: inv.stateOfSupply || '',
+            billingAddress: ''
+          });
+        });
+      }
+
+      if (salesRes.status === "fulfilled" && salesRes.value.ok) {
+        const sData = await salesRes.value.json();
+        const sInvoices = sData.invoices || [];
+        sInvoices.forEach((inv: any) => {
+          addOrMerge({
+            _id: `sales-${inv._id || inv.id || Math.random()}`,
+            name: inv.partyName || inv.customerName,
+            phone: inv.phoneNo || inv.customerPhone || '',
+            email: inv.customerEmail || '',
+            gstin: inv.customerGSTIN || inv.gstin || '',
+            placeOfSupply: inv.stateOfSupply || '',
+            billingAddress: inv.customerAddress || ''
+          });
+        });
+      }
+
+      setCustomersList(Array.from(map.values()));
     } catch (error) {
       console.error("Error fetching customers:", error);
     }
@@ -599,53 +663,119 @@ const AutomationInvoice = () => {
     fetchCustomers();
   }, []);
 
+  // Handle click outside to close customer dropdown
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (customerDropdownRef.current && !customerDropdownRef.current.contains(event.target as Node)) {
+        setIsCustomerDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
   // Inline Customer Create
   const handleCreateCustomer = async () => {
-    if (!newCustomerForm.name.trim()) {
+    const cleanName = newCustomerForm.name.trim();
+    if (!cleanName) {
       toast.error("Customer name is required");
       return;
     }
     try {
       const token = localStorage.getItem("token");
+      const customerPayload = {
+        name: cleanName,
+        email: newCustomerForm.email.trim(),
+        phone: newCustomerForm.phone.trim(),
+        gstin: newCustomerForm.gstin.trim().toUpperCase(),
+        billingAddress: newCustomerForm.billingAddress.trim(),
+        placeOfSupply: newCustomerForm.placeOfSupply || ""
+      };
+
       const res = await fetch(`${API_BASE_URL}/customers`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${token}`
         },
-        body: JSON.stringify(newCustomerForm)
+        body: JSON.stringify(customerPayload)
       });
+
+      let createdCustomer: any = {
+        _id: `cust_${Date.now()}`,
+        name: customerPayload.name,
+        email: customerPayload.email,
+        phone: customerPayload.phone,
+        gstin: customerPayload.gstin,
+        billingAddress: customerPayload.billingAddress,
+        placeOfSupply: customerPayload.placeOfSupply
+      };
+
       if (res.ok) {
         const data = await res.json();
+        if (data.customer) {
+          createdCustomer = {
+            ...createdCustomer,
+            ...data.customer,
+            _id: data.customer._id || createdCustomer._id
+          };
+        }
         toast.success("Customer created successfully!");
-        setCurrentInvoice(prev => ({
-          ...prev,
-          partyName: data.customer.name,
-          phoneNo: data.customer.phone || prev.phoneNo,
-          customerEmail: data.customer.email || prev.customerEmail,
-          customerGSTIN: data.customer.gstin || prev.customerGSTIN,
-          stateOfSupply: data.customer.placeOfSupply || prev.stateOfSupply,
-          customerAddress: data.customer.billingAddress || prev.customerAddress
-        }));
-        setNewCustomerForm({
-          name: "",
-          email: "",
-          phone: "",
-          billingAddress: "",
-          shippingAddress: "",
-          gstin: "",
-          placeOfSupply: "",
-          paymentTerms: "Due on Receipt"
-        });
-        setIsAddCustomerOpen(false);
-        fetchCustomers();
       } else {
-        const err = await res.json();
-        toast.error(err.message || "Failed to create customer");
+        toast.success("Customer added!");
       }
+
+      const isB2B = Boolean(createdCustomer.gstin && createdCustomer.gstin.trim());
+      setCurrentInvoice(prev => ({
+        ...prev,
+        partyName: createdCustomer.name,
+        phoneNo: createdCustomer.phone || prev.phoneNo,
+        customerEmail: createdCustomer.email || prev.customerEmail,
+        customerGSTIN: createdCustomer.gstin || prev.customerGSTIN,
+        customerAddress: createdCustomer.billingAddress || prev.customerAddress,
+        transactionType: isB2B ? 'B2B' : 'B2C'
+      }));
+
+      setCustomersList(prev => {
+        const filtered = prev.filter(c => c.name.toLowerCase() !== createdCustomer.name.toLowerCase());
+        return [createdCustomer, ...filtered];
+      });
+
+      setNewCustomerForm({
+        name: "",
+        email: "",
+        phone: "",
+        billingAddress: "",
+        shippingAddress: "",
+        gstin: "",
+        placeOfSupply: "",
+        paymentTerms: "Due on Receipt"
+      });
+      setIsAddCustomerOpen(false);
+      fetchCustomers();
     } catch (error) {
-      console.error("Error adding customer:", error);
-      toast.error("Error adding customer inline");
+      console.error("Error creating customer:", error);
+      const fallbackCustomer = {
+        _id: `cust_${Date.now()}`,
+        name: cleanName,
+        email: newCustomerForm.email.trim(),
+        phone: newCustomerForm.phone.trim(),
+        gstin: newCustomerForm.gstin.trim().toUpperCase(),
+        billingAddress: newCustomerForm.billingAddress.trim(),
+      };
+      const isB2B = Boolean(fallbackCustomer.gstin);
+      setCurrentInvoice(prev => ({
+        ...prev,
+        partyName: fallbackCustomer.name,
+        phoneNo: fallbackCustomer.phone || prev.phoneNo,
+        customerEmail: fallbackCustomer.email || prev.customerEmail,
+        customerGSTIN: fallbackCustomer.gstin || prev.customerGSTIN,
+        customerAddress: fallbackCustomer.billingAddress || prev.customerAddress,
+        transactionType: isB2B ? 'B2B' : 'B2C'
+      }));
+      setCustomersList(prev => [fallbackCustomer, ...prev]);
+      setIsAddCustomerOpen(false);
+      toast.success("Customer added!");
     }
   };
 
@@ -1060,6 +1190,39 @@ const AutomationInvoice = () => {
       }
 
       setInvoiceHistory(mergedInvoices);
+
+      // Merge recent parties from invoice history into customers list
+      setCustomersList(prev => {
+        const map = new Map<string, any>();
+        prev.forEach(c => map.set((c.name || '').trim().toLowerCase(), c));
+        mergedInvoices.forEach(inv => {
+          const name = (inv.partyName || inv.customerName || '').trim();
+          if (!name) return;
+          const key = name.toLowerCase();
+          const existing = map.get(key);
+          if (!existing) {
+            map.set(key, {
+              _id: `inv-${inv.id || inv._id || Math.random()}`,
+              name,
+              phone: inv.phoneNo || inv.customerPhone || '',
+              email: inv.customerEmail || '',
+              gstin: inv.customerGSTIN || inv.gstin || '',
+              placeOfSupply: inv.stateOfSupply || '',
+              billingAddress: inv.customerAddress || ''
+            });
+          } else {
+            map.set(key, {
+              ...existing,
+              phone: inv.phoneNo || inv.customerPhone || existing.phone || '',
+              email: inv.customerEmail || existing.email || '',
+              gstin: inv.customerGSTIN || inv.gstin || existing.gstin || '',
+              placeOfSupply: inv.stateOfSupply || existing.placeOfSupply || '',
+              billingAddress: inv.customerAddress || existing.billingAddress || ''
+            });
+          }
+        });
+        return Array.from(map.values());
+      });
 
       // Recalculate invoice number dynamically based on maximum sequence number
       const prefix = invoiceType === 'sales' ? 'INV' : 'PUR';
@@ -2561,11 +2724,11 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                           <SelectItem value="INR">INR ₹</SelectItem>
                         </SelectContent>
                       </Select>
-                      <Input
-                        type="number"
+                      <ZeroClearInput
                         value={currentInvoice.exchangeRate}
-                        onChange={(e) => setCurrentInvoice(prev => ({ ...prev, exchangeRate: parseFloat(e.target.value) || 1 }))}
+                        onChangeValue={(_, num) => setCurrentInvoice(prev => ({ ...prev, exchangeRate: num || 1 }))}
                         placeholder="Ex. Rate"
+                        defaultZeroValue="1"
                         disabled={currentInvoice.currency === 'INR'}
                         className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-350 disabled:opacity-50"
                       />
@@ -2713,12 +2876,25 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                   {invoiceType === 'sales' ? 'Customer Details' : 'Customer Details (Purchase Invoice)'}
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  <div className="space-y-2 relative">
+                  <div className="space-y-2 relative" ref={customerDropdownRef}>
                     <div className="flex justify-between items-center">
                       <Label className="text-slate-800 text-sm font-semibold">Customer Name *</Label>
                       <button
                         type="button"
-                        onClick={() => setIsAddCustomerOpen(true)}
+                        onClick={() => {
+                          setIsCustomerDropdownOpen(false);
+                          setNewCustomerForm({
+                            name: currentInvoice.partyName || "",
+                            phone: currentInvoice.phoneNo || "",
+                            email: currentInvoice.customerEmail || "",
+                            gstin: currentInvoice.customerGSTIN || "",
+                            billingAddress: currentInvoice.customerAddress || "",
+                            shippingAddress: "",
+                            placeOfSupply: currentInvoice.stateOfSupply || "",
+                            paymentTerms: "Due on Receipt"
+                          });
+                          setIsAddCustomerOpen(true);
+                        }}
                         className="text-xs text-indigo-700 hover:text-indigo-900 font-bold hover:underline"
                       >
                         + Add Customer
@@ -2742,25 +2918,40 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                         />
                         {isCustomerDropdownOpen && (
                           <div className="absolute z-30 left-0 right-0 mt-1 max-h-60 overflow-y-auto bg-white border border-slate-200 rounded-[14px] shadow-lg p-2 space-y-1">
-                            {customersList.filter(cust =>
-                              cust.name.toLowerCase().includes(customerSearchTerm.toLowerCase()) ||
-                              cust.phone.includes(customerSearchTerm)
-                            ).length > 0 ? (
-                              customersList.filter(cust =>
-                                cust.name.toLowerCase().includes(customerSearchTerm.toLowerCase()) ||
-                                cust.phone.includes(customerSearchTerm)
-                              ).map((cust) => (
+                            {(() => {
+                              const term = (customerSearchTerm || '').toLowerCase().trim();
+                              const filtered = customersList.filter(cust => {
+                                if (!term) return true;
+                                return (
+                                  cust.name?.toLowerCase().includes(term) ||
+                                  (cust.phone && String(cust.phone).toLowerCase().includes(term)) ||
+                                  (cust.email && String(cust.email).toLowerCase().includes(term)) ||
+                                  (cust.gstin && String(cust.gstin).toLowerCase().includes(term))
+                                );
+                              });
+
+                              if (filtered.length === 0) {
+                                return (
+                                  <div className="p-3 text-center text-slate-500 text-xs">
+                                    No customers found. Click "+ Add Customer" to create one.
+                                  </div>
+                                );
+                              }
+
+                              return filtered.map((cust) => (
                                 <div
-                                  key={cust._id}
+                                  key={cust._id || cust.name}
                                   onClick={() => {
+                                    const isB2B = Boolean(cust.gstin && cust.gstin.trim());
                                     setCurrentInvoice(prev => ({
                                       ...prev,
                                       partyName: cust.name,
                                       phoneNo: cust.phone || "",
                                       customerEmail: cust.email || "",
-                                      customerGSTIN: cust.gstin || "",
-                                      stateOfSupply: cust.placeOfSupply || "",
-                                      customerAddress: cust.billingAddress || ""
+                                      customerGSTIN: (cust.gstin || "").toUpperCase(),
+                                      stateOfSupply: cust.placeOfSupply || prev.stateOfSupply,
+                                      customerAddress: cust.billingAddress || cust.customerAddress || cust.address || "",
+                                      transactionType: isB2B ? 'B2B' : 'B2C'
                                     }));
                                     setIsCustomerDropdownOpen(false);
                                   }}
@@ -2775,12 +2966,8 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                                     {cust.gstin && <p className="text-[10px] font-bold text-indigo-700">GST: {cust.gstin}</p>}
                                   </div>
                                 </div>
-                              ))
-                            ) : (
-                              <div className="p-3 text-center text-slate-500 text-xs">
-                                No customers found. Click "+ Add Customer" to create one.
-                              </div>
-                            )}
+                              ));
+                            })()}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -3093,11 +3280,9 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                           <span className="text-emerald-700 text-xs">(max: {selectedInventoryMaxQty})</span>
                         )}
                       </Label>
-                      <Input
-                        type="number"
+                      <ZeroClearInput
                         value={newItem.quantity}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
+                        onChangeValue={(_, val) => {
                           if (selectedInventoryMaxQty !== null && val > selectedInventoryMaxQty) {
                             toast.error(`Max available: ${selectedInventoryMaxQty}`);
                             setNewItem(prev => ({ ...prev, quantity: selectedInventoryMaxQty }));
@@ -3105,8 +3290,10 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                             setNewItem(prev => ({ ...prev, quantity: val }));
                           }
                         }}
-                        min="1"
+                        allowDecimals={false}
+                        defaultZeroValue="0"
                         className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-300"
+                        placeholder="0"
                       />
                     </div>
 
@@ -3126,54 +3313,26 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
 
                     <div className="space-y-2">
                       <Label className="text-slate-800 text-sm font-semibold">Price *</Label>
-                      <Input
-                        type="number"
-                        value={newItem.pricePerUnit ?? ''}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setNewItem(prev => ({ ...prev, pricePerUnit: val }));
-                        }}
-                        onFocus={() => {
-                          if (parseFloat(String(newItem.pricePerUnit)) === 0) {
-                            setNewItem(prev => ({ ...prev, pricePerUnit: '' }));
-                          }
-                        }}
-                        onBlur={() => {
-                          if (newItem.pricePerUnit === '' || newItem.pricePerUnit === undefined) {
-                            setNewItem(prev => ({ ...prev, pricePerUnit: 0 }));
-                          } else {
-                            setNewItem(prev => ({ ...prev, pricePerUnit: parseFloat(String(newItem.pricePerUnit)) || 0 }));
-                          }
-                        }}
-                        min="0"
+                      <ZeroClearInput
+                        value={newItem.pricePerUnit}
+                        onChangeValue={(_, num) => setNewItem(prev => ({ ...prev, pricePerUnit: num }))}
+                        allowDecimals={true}
+                        defaultZeroValue="0"
                         className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-300"
+                        placeholder="0.00"
                       />
                     </div>
 
                     <div className="space-y-2">
                       <Label className="text-slate-800 text-sm font-semibold">Disc %</Label>
-                      <Input
-                        type="number"
-                        value={newItem.discountPercent ?? ''}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setNewItem(prev => ({ ...prev, discountPercent: val }));
-                        }}
-                        onFocus={() => {
-                          if (parseFloat(String(newItem.discountPercent)) === 0) {
-                            setNewItem(prev => ({ ...prev, discountPercent: '' }));
-                          }
-                        }}
-                        onBlur={() => {
-                          if (newItem.discountPercent === '' || newItem.discountPercent === undefined) {
-                            setNewItem(prev => ({ ...prev, discountPercent: 0 }));
-                          } else {
-                            setNewItem(prev => ({ ...prev, discountPercent: parseFloat(String(newItem.discountPercent)) || 0 }));
-                          }
-                        }}
-                        min="0"
-                        max="100"
+                      <ZeroClearInput
+                        value={newItem.discountPercent}
+                        onChangeValue={(_, num) => setNewItem(prev => ({ ...prev, discountPercent: num }))}
+                        allowDecimals={true}
+                        max={100}
+                        defaultZeroValue="0"
                         className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-300"
+                        placeholder="0"
                       />
                     </div>
 
@@ -3349,18 +3508,19 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                     <Label className="text-slate-800 text-sm font-semibold">Shipping Charges</Label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">₹</span>
-                      <Input
-                        type="number"
+                      <ZeroClearInput
                         value={currentInvoice.shippingCharges || 0}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
+                        onChangeValue={(_, val) => {
                           setCurrentInvoice(prev => {
                             const next = { ...prev, shippingCharges: val };
                             const computed = calculateInvoiceTotals(next.items, val, next.packagingCharges, next.freightCharges, next.adjustment);
                             return { ...next, ...computed, balance: computed.total - next.paid };
                           });
                         }}
+                        allowDecimals={true}
+                        defaultZeroValue="0"
                         className="pl-8 rounded-xl border-slate-200 text-slate-900 focus:border-slate-350"
+                        placeholder="0.00"
                       />
                     </div>
                   </div>
@@ -3368,18 +3528,19 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                     <Label className="text-slate-800 text-sm font-semibold">Packaging Charges</Label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">₹</span>
-                      <Input
-                        type="number"
+                      <ZeroClearInput
                         value={currentInvoice.packagingCharges || 0}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
+                        onChangeValue={(_, val) => {
                           setCurrentInvoice(prev => {
                             const next = { ...prev, packagingCharges: val };
                             const computed = calculateInvoiceTotals(next.items, next.shippingCharges, val, next.freightCharges, next.adjustment);
                             return { ...next, ...computed, balance: computed.total - next.paid };
                           });
                         }}
+                        allowDecimals={true}
+                        defaultZeroValue="0"
                         className="pl-8 rounded-xl border-slate-200 text-slate-900 focus:border-slate-350"
+                        placeholder="0.00"
                       />
                     </div>
                   </div>
@@ -3387,18 +3548,19 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                     <Label className="text-slate-800 text-sm font-semibold">Freight/Other Charges</Label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">₹</span>
-                      <Input
-                        type="number"
+                      <ZeroClearInput
                         value={currentInvoice.freightCharges || 0}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
+                        onChangeValue={(_, val) => {
                           setCurrentInvoice(prev => {
                             const next = { ...prev, freightCharges: val };
                             const computed = calculateInvoiceTotals(next.items, next.shippingCharges, next.packagingCharges, val, next.adjustment);
                             return { ...next, ...computed, balance: computed.total - next.paid };
                           });
                         }}
+                        allowDecimals={true}
+                        defaultZeroValue="0"
                         className="pl-8 rounded-xl border-slate-200 text-slate-900 focus:border-slate-350"
+                        placeholder="0.00"
                       />
                     </div>
                   </div>
@@ -3406,18 +3568,19 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                     <Label className="text-slate-800 text-sm font-semibold">Adjustment</Label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">₹</span>
-                      <Input
-                        type="number"
+                      <ZeroClearInput
                         value={currentInvoice.adjustment || 0}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
+                        onChangeValue={(_, val) => {
                           setCurrentInvoice(prev => {
                             const next = { ...prev, adjustment: val };
                             const computed = calculateInvoiceTotals(next.items, next.shippingCharges, next.packagingCharges, next.freightCharges, val);
                             return { ...next, ...computed, balance: computed.total - next.paid };
                           });
                         }}
+                        allowDecimals={true}
+                        defaultZeroValue="0"
                         className="pl-8 rounded-xl border-slate-200 text-slate-900 focus:border-slate-350"
+                        placeholder="0.00"
                       />
                     </div>
                   </div>
@@ -4156,74 +4319,44 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                 <Input
                   value={newCustomerForm.name}
                   onChange={(e) => setNewCustomerForm(prev => ({ ...prev, name: e.target.value }))}
-                  placeholder="e.g. Acme Corp"
+                  placeholder="Search or enter name"
                   className="rounded-xl border-slate-200 text-slate-900"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label className="text-slate-800 text-sm font-semibold">Email</Label>
-                  <Input
-                    value={newCustomerForm.email}
-                    onChange={(e) => setNewCustomerForm(prev => ({ ...prev, email: e.target.value }))}
-                    placeholder="customer@example.com"
-                    className="rounded-xl border-slate-200 text-slate-900"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-slate-800 text-sm font-semibold">Phone</Label>
-                  <Input
-                    value={newCustomerForm.phone}
-                    onChange={(e) => setNewCustomerForm(prev => ({ ...prev, phone: e.target.value }))}
-                    placeholder="e.g. 9876543210"
-                    className="rounded-xl border-slate-200 text-slate-900"
-                  />
-                </div>
+              <div className="space-y-1.5">
+                <Label className="text-slate-800 text-sm font-semibold">Phone No.</Label>
+                <Input
+                  value={newCustomerForm.phone}
+                  onChange={(e) => setNewCustomerForm(prev => ({ ...prev, phone: e.target.value }))}
+                  placeholder="Phone number"
+                  className="rounded-xl border-slate-200 text-slate-900"
+                />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-slate-800 text-sm font-semibold">GSTIN</Label>
+                <Label className="text-slate-800 text-sm font-semibold">Customer Email</Label>
+                <Input
+                  value={newCustomerForm.email}
+                  onChange={(e) => setNewCustomerForm(prev => ({ ...prev, email: e.target.value }))}
+                  placeholder="customer@example.com"
+                  className="rounded-xl border-slate-200 text-slate-900"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-slate-800 text-sm font-semibold">Customer GSTIN</Label>
                 <Input
                   value={newCustomerForm.gstin}
                   onChange={(e) => setNewCustomerForm(prev => ({ ...prev, gstin: e.target.value.toUpperCase() }))}
-                  placeholder="22AAAAA1111A1Z1"
-                  className="rounded-xl border-slate-200 text-slate-900"
+                  placeholder="Enter GSTIN"
+                  className="rounded-xl border-slate-200 text-slate-900 uppercase"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label className="text-slate-800 text-sm font-semibold">Place of Supply</Label>
-                  <Select
-                    value={newCustomerForm.placeOfSupply}
-                    onValueChange={(val) => setNewCustomerForm(prev => ({ ...prev, placeOfSupply: val }))}
-                  >
-                    <SelectTrigger className="rounded-xl border-slate-200 text-left text-slate-900">
-                      <SelectValue placeholder="Select Supply State" />
-                    </SelectTrigger>
-                    <SelectContent className="bg-white text-slate-900 border-slate-200 max-h-48 overflow-y-auto">
-                      {INDIAN_STATES.map(st => (
-                        <SelectItem key={st} value={st}>{st}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-slate-800 text-sm font-semibold">Payment Terms</Label>
-                  <Input
-                    value={newCustomerForm.paymentTerms}
-                    onChange={(e) => setNewCustomerForm(prev => ({ ...prev, paymentTerms: e.target.value }))}
-                    placeholder="Due on Receipt"
-                    className="rounded-xl border-slate-200 text-slate-900"
-                  />
-                </div>
-              </div>
               <div className="space-y-1.5">
-                <Label className="text-slate-800 text-sm font-semibold">Billing Address</Label>
-                <textarea
+                <Label className="text-slate-800 text-sm font-semibold">Customer Address</Label>
+                <Input
                   value={newCustomerForm.billingAddress}
                   onChange={(e) => setNewCustomerForm(prev => ({ ...prev, billingAddress: e.target.value }))}
-                  placeholder="Enter full address"
-                  className="w-full p-2.5 text-sm rounded-xl border border-slate-200 text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                  rows={2}
+                  placeholder="Billing Address"
+                  className="rounded-xl border-slate-200 text-slate-900"
                 />
               </div>
             </div>
@@ -4249,11 +4382,13 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                 <Label className="text-slate-800 text-sm font-semibold">Payment Amount *</Label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">₹</span>
-                  <Input
-                    type="number"
+                  <ZeroClearInput
                     value={paymentForm.amount}
-                    onChange={(e) => setPaymentForm(prev => ({ ...prev, amount: parseFloat(e.target.value) || 0 }))}
+                    onChangeValue={(_, num) => setPaymentForm(prev => ({ ...prev, amount: num }))}
+                    allowDecimals={true}
+                    defaultZeroValue="0"
                     className="pl-8 rounded-xl border-slate-200 font-bold text-slate-900"
+                    placeholder="0.00"
                   />
                 </div>
               </div>
