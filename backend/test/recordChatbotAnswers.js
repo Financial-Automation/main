@@ -12,9 +12,9 @@ async function run() {
   const testUserId = new mongoose.Types.ObjectId();
 
   const now = new Date();
-  const currentMonthDate = new Date(now.getFullYear(), now.getMonth(), 10);
-  const futureDueDate = new Date(now.getFullYear(), now.getMonth(), 28);
-  const pastDueDate = new Date(now.getFullYear(), now.getMonth(), 2);
+  const currentMonthDate = new Date(now.getFullYear(), now.getMonth(), 10, 12, 0, 0);
+  const futureDueDate = new Date(now.getTime() + 10 * 86400000);
+  const pastDueDate = new Date(now.getTime() - 5 * 86400000);
 
   // Seed test records
   await Invoice.create([

@@ -5,6 +5,7 @@ import { VoiceButton } from "@/components/ui/VoiceButton";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ZeroClearInput } from "@/components/ui/zero-clear-input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -101,7 +102,7 @@ interface PurchaseInvoice {
     gstin: string;
     billNo: string;
     billDate: string;
-    paymentMethod: 'Cash' | 'Credit' | 'G Pay' | 'Net Banking';
+    paymentMethod: string;
     invoiceSize: 'A4' | 'A5';
     invoiceFormat: 'Supermarket' | 'Hotel' | 'Stationery Shop';
     stateOfSupply: string;
@@ -115,6 +116,9 @@ interface PurchaseInvoice {
     total: number;
     paid: number;
     balance: number;
+    paymentStatus?: string;
+    isCredit?: boolean;
+    status?: string;
     bankName?: string;
     accountType?: string;
     accountNumber?: string;
@@ -162,7 +166,6 @@ const Inventory = () => {
     // GST Rate Options
     const GST_SLABS = ["0", "5", "12", "18", "28"];
     const UNITS = ["Pcs", "Kg", "Ltr", "Mtr", "Box", "Dozen", "Pair", "Set", "Nos"];
-    const PAYMENT_METHODS: PurchaseInvoice["paymentMethod"][] = ["Cash", "Credit", "G Pay", "Net Banking"];
     const INVOICE_SIZES: PurchaseInvoice["invoiceSize"][] = ["A4", "A5"];
     const INVOICE_FORMATS: PurchaseInvoice["invoiceFormat"][] = ["Supermarket", "Hotel", "Stationery Shop"];
 
@@ -553,63 +556,164 @@ const Inventory = () => {
     };
 
     const [purchaseInvoices, setPurchaseInvoices] = useState<PurchaseInvoice[]>([]);
+    const [isPaymentRecorded, setIsPaymentRecorded] = useState(false);
     const [isRecordPaymentOpen, setIsRecordPaymentOpen] = useState(false);
     const [selectedPaymentInvoiceId, setSelectedPaymentInvoiceId] = useState<string | null>(null);
-    const [paymentForm, setPaymentForm] = useState({ amount: 0, paymentDate: new Date().toISOString().split('T')[0], paymentMethod: 'cash', notes: '', referenceNumber: '', depositAccount: '' });
+    const [paymentForm, setPaymentForm] = useState({
+        amount: 0,
+        paymentDate: new Date().toISOString().split('T')[0],
+        paymentMethod: 'cash',
+        notes: '',
+        referenceNumber: '',
+        depositAccount: 'Cash/Bank'
+    });
 
     const handleRecordPaymentSubmit = async () => {
-        if (paymentForm.amount <= 0) {
-            toast.error("Payment amount must be greater than zero.");
+        const isPayingFromHistory = Boolean(selectedPaymentInvoiceId);
+        const targetId = isPayingFromHistory ? selectedPaymentInvoiceId : null;
+        const isCredit = paymentForm.paymentMethod === 'credit';
+
+        const targetInvoice = isPayingFromHistory ? purchaseInvoices.find((inv: any) =>
+            targetId && (
+                String(inv.id) === String(targetId) ||
+                String(inv._id) === String(targetId) ||
+                inv.billNo === targetId
+            )
+        ) : null;
+
+        const prevPaid = isPayingFromHistory
+            ? Number(targetInvoice?.paid ?? (targetInvoice as any)?.amountPaid ?? 0)
+            : Number(purchaseInvoice.paid || 0);
+
+        const grandTotal = isPayingFromHistory
+            ? Number(targetInvoice?.total ?? (targetInvoice as any)?.grandTotal ?? 0)
+            : Number(purchaseInvoice.total || 0);
+
+        const currentBalance = isPayingFromHistory
+            ? (targetInvoice ? Number(targetInvoice.balance ?? Math.max(0, grandTotal - prevPaid)) : 0)
+            : Math.max(0, grandTotal - prevPaid);
+
+        const enteredAmount = isNaN(paymentForm.amount) ? 0 : Number(paymentForm.amount);
+
+        if (enteredAmount < 0) {
+            toast.error("Payment amount cannot be negative.");
             return;
         }
-        
-        const isCredit = paymentForm.paymentMethod === 'credit';
-        const actualAmount = isCredit ? 0 : paymentForm.amount;
 
-        if (!selectedPaymentInvoiceId) {
-            setPurchaseInvoice(prev => ({
-                ...prev,
-                paid: (prev.paid || 0) + actualAmount,
-                balance: Math.max(0, prev.total - ((prev.paid || 0) + actualAmount)),
-                paymentMethod: paymentForm.paymentMethod as any
+        if (!isCredit && enteredAmount <= 0) {
+            toast.error("Please enter a valid payment amount greater than zero.");
+            return;
+        }
+
+        const maxAllowed = isPayingFromHistory ? currentBalance : grandTotal;
+        if (enteredAmount > maxAllowed + 0.01) {
+            toast.error(
+                isPayingFromHistory
+                    ? `Payment amount (₹${enteredAmount.toFixed(2)}) cannot exceed remaining balance (₹${currentBalance.toFixed(2)}).`
+                    : `Payment amount (₹${enteredAmount.toFixed(2)}) cannot exceed invoice total (₹${grandTotal.toFixed(2)}).`
+            );
+            return;
+        }
+
+        const actualAmount = Math.max(0, enteredAmount);
+
+        // If paying from history (existing saved purchase invoice)
+        if (isPayingFromHistory && targetId) {
+            try {
+                const token = localStorage.getItem("token");
+                const res = await fetch(`${API_BASE_URL}/purchase-invoice/${encodeURIComponent(targetId)}/payment`, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": `Bearer ${token}`
+                    },
+                    body: JSON.stringify({
+                        amount: actualAmount,
+                        amountPaid: actualAmount,
+                        paymentMethod: paymentForm.paymentMethod,
+                        paymentDate: paymentForm.paymentDate,
+                        referenceNumber: paymentForm.referenceNumber,
+                        depositAccount: paymentForm.depositAccount,
+                        notes: paymentForm.notes,
+                        isCredit: isCredit && actualAmount === 0
+                    })
+                });
+
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.invoice) {
+                        setPurchaseInvoices(prev => prev.map(inv => {
+                            if (String(inv._id) === String(targetId) || String((inv as any).id) === String(targetId) || inv.billNo === targetId) {
+                                return {
+                                    ...inv,
+                                    paid: data.invoice.paid,
+                                    balance: data.invoice.balance,
+                                    status: data.invoice.status,
+                                    paymentMethod: data.invoice.paymentMethod || paymentForm.paymentMethod
+                                };
+                            }
+                            return inv;
+                        }));
+                    }
+                }
+            } catch (err) {
+                console.warn("Error posting payment to backend:", err);
+            }
+
+            const newPaid = Math.min(grandTotal, Math.round((prevPaid + actualAmount) * 100) / 100);
+            const newBalance = Math.max(0, Math.round((grandTotal - newPaid) * 100) / 100);
+            const newStatus = isCredit && newPaid === 0 ? 'completed' : (newBalance <= 0 && grandTotal > 0 ? 'paid' : 'completed');
+
+            setPurchaseInvoices(prev => prev.map(inv => {
+                if (String(inv._id) === String(targetId) || String((inv as any).id) === String(targetId) || inv.billNo === targetId) {
+                    return {
+                        ...inv,
+                        paid: newPaid,
+                        balance: newBalance,
+                        status: newStatus as any,
+                        paymentMethod: paymentForm.paymentMethod
+                    };
+                }
+                return inv;
             }));
-            toast.success("Payment recorded. Please save invoice.");
+
+            toast.success(
+                newPaid === 0
+                    ? `Purchase #${targetInvoice?.billNo || targetId} updated as Credit (Unpaid)!`
+                    : (newBalance <= 0
+                        ? `Payment of ₹${actualAmount.toFixed(2)} recorded! Purchase invoice is now FULLY PAID.`
+                        : `Payment of ₹${actualAmount.toFixed(2)} recorded! Paid: ₹${newPaid.toFixed(2)}, Due: ₹${newBalance.toFixed(2)}.`)
+            );
             setIsRecordPaymentOpen(false);
             return;
         }
 
-        if (paymentForm.amount <= 0) {
-            toast.error("Payment amount must be greater than zero.");
-            return;
+        // Paying for active invoice in editor before saving
+        let newPaid: number;
+        let newBalance: number;
+
+        if (isCredit && actualAmount === 0) {
+            newPaid = 0;
+            newBalance = grandTotal;
+        } else {
+            newPaid = Math.min(grandTotal, actualAmount);
+            newBalance = Math.max(0, Math.round((grandTotal - newPaid) * 100) / 100);
         }
 
-        try {
-            const token = localStorage.getItem("token");
-            const res = await fetch(`${API_BASE_URL}/purchase-invoice/${selectedPaymentInvoiceId}/payment`, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Authorization": `Bearer ${token}`
-                },
-                body: JSON.stringify({
-                    amount: actualAmount,
-                    amountPaid: actualAmount,
-                    paymentMethod: paymentForm.paymentMethod,
-                    paymentDate: paymentForm.paymentDate
-                })
-            });
+        setPurchaseInvoice(prev => ({
+            ...prev,
+            paid: newPaid,
+            balance: newBalance,
+            paymentMethod: paymentForm.paymentMethod
+        }));
+        setIsPaymentRecorded(true);
 
-            if (res.ok) {
-                toast.success("Payment recorded successfully!");
-                setIsRecordPaymentOpen(false);
-                fetchPurchaseInvoices();
-            } else {
-                toast.error("Failed to record payment.");
-            }
-        } catch (error) {
-            console.error("Payment error:", error);
-            toast.error("An error occurred while recording payment.");
-        }
+        toast.success(
+            newPaid === 0
+                ? "Recorded as Credit (Unpaid). You can now click Save Invoice."
+                : `Payment of ₹${newPaid.toFixed(2)} recorded! You can now click Save Invoice.`
+        );
+        setIsRecordPaymentOpen(false);
     };
 
     const generatePurchaseNo = (invoicesList: PurchaseInvoice[] = purchaseInvoices) => {
@@ -666,7 +770,7 @@ const Inventory = () => {
         gstin: '',
         billNo: '',
         billDate: new Date().toISOString().split('T')[0],
-        paymentMethod: 'Cash',
+        paymentMethod: '',
         invoiceSize: 'A4',
         invoiceFormat: 'Supermarket',
         stateOfSupply: '',
@@ -702,6 +806,188 @@ const Inventory = () => {
     const [isPurchaseSaving, setIsPurchaseSaving] = useState(false);
     const [lastSavedPurchaseId, setLastSavedPurchaseId] = useState<string | null>(null);
     const [purchaseSearchTerm, setPurchaseSearchTerm] = useState("");
+
+    interface AccountCustomer {
+        _id?: string;
+        name: string;
+        phone?: string;
+        gstin?: string;
+        customerType?: 'B2B' | 'B2C';
+        email?: string;
+        address?: string;
+        source?: string;
+    }
+
+    const [accountCustomers, setAccountCustomers] = useState<AccountCustomer[]>([]);
+    const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
+    const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
+    const [newCustomerForm, setNewCustomerForm] = useState({
+        customerType: "B2C" as "B2B" | "B2C",
+        name: "",
+        phone: "",
+        gstin: "",
+    });
+    const customerDropdownRef = useRef<HTMLDivElement>(null);
+
+    const handleCreateCustomer = async () => {
+        const cleanName = newCustomerForm.name.trim();
+        if (!cleanName) {
+            toast.error("Customer name is required");
+            return;
+        }
+        if (newCustomerForm.customerType === "B2B" && !newCustomerForm.gstin.trim()) {
+            toast.error("GSTIN is required for B2B customer");
+            return;
+        }
+        try {
+            const token = localStorage.getItem("token");
+            const res = await fetch(`${API_BASE_URL}/customers`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    name: cleanName,
+                    phone: newCustomerForm.phone.trim(),
+                    gstin: newCustomerForm.gstin.trim().toUpperCase(),
+                    placeOfSupply: purchaseInvoice.stateOfSupply || "Tamil Nadu",
+                })
+            });
+            if (res.ok) {
+                const data = await res.json();
+                toast.success("Customer created successfully!");
+                const savedCust = data.customer || {};
+                setPurchaseInvoice(prev => ({
+                    ...prev,
+                    customerName: savedCust.name || cleanName,
+                    customerPhone: savedCust.phone || newCustomerForm.phone.trim(),
+                    customerGstin: (savedCust.gstin || newCustomerForm.gstin.trim()).toUpperCase(),
+                    customerType: newCustomerForm.customerType,
+                }));
+                setNewCustomerForm({
+                    customerType: "B2C",
+                    name: "",
+                    phone: "",
+                    gstin: "",
+                });
+                setIsAddCustomerOpen(false);
+                fetchAccountCustomers();
+            } else {
+                const data = await res.json();
+                toast.error(data.message || "Failed to create customer");
+            }
+        } catch (error) {
+            console.error("Error creating customer:", error);
+            toast.error("Failed to create customer");
+        }
+    };
+
+    const fetchAccountCustomers = async () => {
+        try {
+            const token = localStorage.getItem("token");
+            if (!token) return;
+            const headers = { "Authorization": `Bearer ${token}` };
+
+            const [customersRes, purchaseRes, salesRes] = await Promise.allSettled([
+                fetch(`${API_BASE_URL}/customers`, { headers }),
+                fetch(`${API_BASE_URL}/purchase-invoice/all`, { headers }),
+                fetch(`${API_BASE_URL}/invoice/all?limit=50`, { headers })
+            ]);
+
+            const customerMap = new Map<string, AccountCustomer>();
+
+            const addOrMerge = (c: {
+                _id?: string;
+                name: string;
+                phone?: string;
+                gstin?: string;
+                customerType?: 'B2B' | 'B2C';
+                email?: string;
+                address?: string;
+                source?: string;
+            }) => {
+                const name = (c.name || '').trim();
+                if (!name) return;
+                const key = name.toLowerCase();
+                const existing = customerMap.get(key);
+                if (!existing) {
+                    customerMap.set(key, { ...c, name });
+                } else {
+                    customerMap.set(key, {
+                        ...existing,
+                        _id: existing._id || c._id,
+                        phone: c.phone || existing.phone || '',
+                        gstin: c.gstin || existing.gstin || '',
+                        customerType: c.gstin ? 'B2B' : (c.customerType || existing.customerType || 'B2C'),
+                        email: c.email || existing.email || '',
+                        address: c.address || existing.address || '',
+                    });
+                }
+            };
+
+            // 1. From registered customers in customer master
+            if (customersRes.status === "fulfilled" && customersRes.value.ok) {
+                const data = await customersRes.value.json();
+                if (Array.isArray(data)) {
+                    data.forEach((c: any) => addOrMerge({
+                        _id: c._id,
+                        name: c.name,
+                        phone: c.phone || '',
+                        gstin: c.gstin || '',
+                        customerType: c.gstin ? 'B2B' : 'B2C',
+                        email: c.email || '',
+                        address: c.billingAddress || '',
+                        source: 'saved'
+                    }));
+                }
+            }
+
+            // 2. From recent purchase invoices
+            if (purchaseRes.status === "fulfilled" && purchaseRes.value.ok) {
+                const pData = await purchaseRes.value.json();
+                const list = pData.invoices || [];
+                list.forEach((inv: any) => addOrMerge({
+                    _id: inv._id,
+                    name: inv.customerName,
+                    phone: inv.customerPhone || '',
+                    gstin: inv.customerGstin || '',
+                    customerType: inv.customerType || (inv.customerGstin ? 'B2B' : 'B2C'),
+                    source: 'purchase'
+                }));
+            }
+
+            // 3. From recent sales invoices
+            if (salesRes.status === "fulfilled" && salesRes.value.ok) {
+                const sData = await salesRes.value.json();
+                const list = sData.invoices || [];
+                list.forEach((inv: any) => addOrMerge({
+                    _id: inv._id,
+                    name: inv.customerName || inv.partyName,
+                    phone: inv.customerPhone || inv.phoneNo || '',
+                    gstin: inv.customerGSTIN || inv.gstin || '',
+                    customerType: inv.transactionType || (inv.customerGSTIN ? 'B2B' : 'B2C'),
+                    email: inv.customerEmail || '',
+                    address: inv.customerAddress || '',
+                    source: 'sales'
+                }));
+            }
+
+            setAccountCustomers(Array.from(customerMap.values()));
+        } catch (err) {
+            console.error("Error loading account customers for purchase invoice:", err);
+        }
+    };
+
+    useEffect(() => {
+        const handleClickOutside = (event: MouseEvent) => {
+            if (customerDropdownRef.current && !customerDropdownRef.current.contains(event.target as Node)) {
+                setIsCustomerDropdownOpen(false);
+            }
+        };
+        document.addEventListener("mousedown", handleClickOutside);
+        return () => document.removeEventListener("mousedown", handleClickOutside);
+    }, []);
 
     const deletePurchaseInvoice = async (invoiceId: string) => {
         if (!confirm("Are you sure you want to delete this purchase invoice?")) return;
@@ -828,6 +1114,19 @@ const Inventory = () => {
         };
     };
 
+    const getPurchaseInvoiceBalance = (inv: any) => {
+        if (!inv) return 0;
+        const total = Number(inv.total || inv.grandTotal || 0);
+        const paid = Number(inv.paid !== undefined ? inv.paid : (inv.amountPaid || 0));
+        if (inv.balance !== undefined && inv.balance !== null && !isNaN(Number(inv.balance))) {
+            return Math.max(0, Number(inv.balance));
+        }
+        if (inv.balanceDue !== undefined && inv.balanceDue !== null && !isNaN(Number(inv.balanceDue))) {
+            return Math.max(0, Number(inv.balanceDue));
+        }
+        return Math.max(0, total - paid);
+    };
+
     const calculatePurchaseTotals = (items: PurchaseItem[]) => {
         const subtotal = items.reduce((sum, i) => sum + (i.quantity * i.pricePerUnit) - i.discountAmount, 0);
         const totalSgst = items.reduce((sum, i) => sum + i.sgstAmount, 0);
@@ -940,9 +1239,17 @@ const Inventory = () => {
             const token = localStorage.getItem("token");
             const activeTemplate = userTemplates.find((t: any) => t._id === selectedTemplateId) || STANDARD_PURCHASE_TEMPLATES[0];
             const resolvedLayout = getPurchaseLayoutKey(activeTemplate);
+            const effectivePaid = Number(purchaseInvoice.paid || 0);
+            const effectiveBalance = Math.max(0, Math.round((purchaseInvoice.total - effectivePaid) * 100) / 100);
+            const effectiveStatus = status === 'draft' ? 'draft' : (effectiveBalance <= 0 && purchaseInvoice.total > 0 ? 'paid' : 'completed');
+
             const payload = {
                 ...purchaseInvoice,
-                status,
+                paid: effectivePaid,
+                balance: effectiveBalance,
+                status: effectiveStatus,
+                paymentMethod: purchaseInvoice.paymentMethod || (status === 'draft' ? '' : 'Cash'),
+                isCredit: String(purchaseInvoice.paymentMethod || '').toLowerCase() === 'credit' && effectivePaid === 0,
                 templateId: selectedTemplateId || activeTemplate._id,
                 templateName: activeTemplate.name,
                 templateLayout: resolvedLayout,
@@ -980,8 +1287,10 @@ const Inventory = () => {
 
                 toast.success(msg);
                 setLastSavedPurchaseId(data.invoice?._id || null);
+                setIsPaymentRecorded(true);
                 fetchItems(); // Refresh inventory items list
                 fetchPurchaseInvoices(); // Refresh purchase invoices list to update sequence
+                fetchAccountCustomers(); // Refresh customer suggestions with newly saved customer
                 
                 // Note: The history list is already on the same page (bottom of purchase tab)
             } else {
@@ -1008,7 +1317,7 @@ const Inventory = () => {
             gstin: '',
             billNo: generatePurchaseNo(),
             billDate: new Date().toISOString().split('T')[0],
-            paymentMethod: 'Cash',
+            paymentMethod: '',
             invoiceSize: 'A4',
             invoiceFormat: 'Supermarket',
             stateOfSupply: '',
@@ -1024,6 +1333,15 @@ const Inventory = () => {
             balance: 0,
         });
         setLastSavedPurchaseId(null);
+        setIsPaymentRecorded(false);
+        setPaymentForm({
+            amount: 0,
+            paymentDate: new Date().toISOString().split('T')[0],
+            paymentMethod: 'cash',
+            notes: '',
+            referenceNumber: '',
+            depositAccount: 'Cash/Bank'
+        });
     };
 
     const continuePurchaseDraft = (inv: any) => {
@@ -1038,7 +1356,7 @@ const Inventory = () => {
             gstin: inv.gstin || '',
             billNo: inv.billNo || inv.invoiceNo || generatePurchaseNo(),
             billDate: inv.billDate || inv.invoiceDate || new Date().toISOString().split('T')[0],
-            paymentMethod: inv.paymentMethod || 'Cash',
+            paymentMethod: inv.paymentMethod || '',
             invoiceSize: inv.invoiceSize || 'A4',
             invoiceFormat: inv.invoiceFormat || 'Supermarket',
             stateOfSupply: inv.stateOfSupply || '',
@@ -1059,6 +1377,7 @@ const Inventory = () => {
             ifscCode: inv.ifscCode || ''
         });
         setLastSavedPurchaseId(inv.id || inv._id);
+        setIsPaymentRecorded(Number(inv.paid || 0) > 0 || String(inv.paymentMethod || '').toLowerCase() === 'credit');
         setActiveTab('purchase');
         setTimeout(() => {
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1086,7 +1405,7 @@ const Inventory = () => {
         if (purchaseInvoice.billDate) csvContent += `Bill Date,${purchaseInvoice.billDate}\n`;
         csvContent += `Invoice Size,${purchaseInvoice.invoiceSize}\n`;
         csvContent += `Invoice Format,${purchaseInvoice.invoiceFormat}\n`;
-        csvContent += `Payment Method,${purchaseInvoice.paymentMethod}\n`;
+        if (purchaseInvoice.paymentMethod) csvContent += `Payment Method,${purchaseInvoice.paymentMethod}\n`;
         csvContent += `Customer Type,${purchaseInvoice.customerType}\n`;
         if (purchaseInvoice.customerName) csvContent += `Customer Name,${esc(purchaseInvoice.customerName)}\n`;
         if (purchaseInvoice.customerPhone) csvContent += `Customer Phone,${purchaseInvoice.customerPhone}\n`;
@@ -1292,7 +1611,7 @@ const Inventory = () => {
         const details = `Purchase Invoice: ${purchaseInvoice.billNo}
 Date: ${purchaseInvoice.billDate}
 Format: ${purchaseInvoice.invoiceSize} - ${purchaseInvoice.invoiceFormat}
-Payment Method: ${purchaseInvoice.paymentMethod}
+Payment Method: ${purchaseInvoice.paymentMethod ? purchaseInvoice.paymentMethod.replace(/_/g, ' ') : 'Not Recorded'}
 Bill To: ${purchaseInvoice.customerName}
 Customer Type: ${purchaseInvoice.customerType}
 Customer Phone: ${purchaseInvoice.customerPhone || '-'}
@@ -1430,6 +1749,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
     useEffect(() => {
         fetchCustomCategories();
         fetchUserTemplates();
+        fetchAccountCustomers();
         if (activeTab === "items") {
             if (activeSubTab === "instock") {
                 fetchItems();
@@ -1438,6 +1758,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
             }
         } else if (activeTab === "purchase") {
             fetchPurchaseInvoices();
+            fetchAccountCustomers();
         }
     }, [activeTab, activeSubTab]);
 
@@ -2021,13 +2342,15 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                         <div className="space-y-4 py-4">
                                             <div className="space-y-2">
                                                 <Label>Quantity Sold</Label>
-                                                <Input
-                                                    type="number"
+                                                <ZeroClearInput
                                                     value={sellQuantity}
-                                                    onChange={(e) => setSellQuantity(e.target.value)}
-                                                    className="bg-white/5 border-violet-400/30 text-white"
-                                                    min="1"
+                                                    onChangeValue={(val) => setSellQuantity(val)}
+                                                    allowDecimals={false}
+                                                    min={1}
                                                     max={selectedItem?.quantity}
+                                                    defaultZeroValue="1"
+                                                    className="bg-white/5 border-violet-400/30 text-white"
+                                                    placeholder="1"
                                                 />
                                                 <div className="space-y-2">
                                                     <Label>State of Supply</Label>
@@ -2265,10 +2588,11 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                     <div className="space-y-3">
                                         <Label className="text-violet-100">Price (₹)</Label>
                                         <div className="flex items-center gap-2">
-                                            <Input
-                                                type="number"
+                                            <ZeroClearInput
                                                 value={formData.price}
-                                                onChange={(e) => handleInputChange("price", e.target.value)}
+                                                onChangeValue={(val) => handleInputChange("price", val)}
+                                                allowDecimals={true}
+                                                defaultZeroValue="0"
                                                 className="bg-white/5 border-violet-400/30 text-violet-100"
                                                 placeholder="0.00"
                                             />
@@ -2297,10 +2621,11 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                     <div className="space-y-3">
                                         <Label className="text-violet-100">Quantity</Label>
                                         <div className="flex items-center gap-2">
-                                            <Input
-                                                type="number"
+                                            <ZeroClearInput
                                                 value={formData.quantity}
-                                                onChange={(e) => handleInputChange("quantity", e.target.value)}
+                                                onChangeValue={(val) => handleInputChange("quantity", val)}
+                                                allowDecimals={false}
+                                                defaultZeroValue="0"
                                                 className="bg-white/5 border-violet-400/30 text-violet-100"
                                                 placeholder="0"
                                             />
@@ -2369,11 +2694,11 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                         <CardDescription className="text-amber-300/70">Enter supplier details and add items</CardDescription>
                                     </CardHeader>
                                     <CardContent className="space-y-4">
-                                        <div className="rounded-2xl border border-amber-400/20 bg-amber-500/5 p-4">
+                                        <div className="rounded-2xl border border-slate-200 p-4">
                                             <div className="mb-4 flex items-center justify-between gap-3">
                                                 <div>
-                                                    <h3 className="text-lg font-bold text-amber-100">Buyer / Customer Details</h3>
-                                                    <p className="text-xs text-amber-300/70">Used in the Bill To section of the invoice copy</p>
+                                                    <h3 className="text-lg font-bold text-slate-900">Buyer / Customer Details</h3>
+                                                    <p className="text-xs text-slate-500">Used in the Bill To section of the invoice copy</p>
                                                 </div>
                                                 <Select
                                                     value={purchaseInvoice.customerType}
@@ -2383,24 +2708,105 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                         customerGstin: val === 'B2C' ? '' : prev.customerGstin,
                                                     }))}
                                                 >
-                                                    <SelectTrigger className="w-[120px] bg-white/5 border-amber-400/30 text-amber-100">
+                                                    <SelectTrigger className="w-[120px] bg-white border border-slate-200 text-slate-900">
                                                         <SelectValue />
                                                     </SelectTrigger>
-                                                    <SelectContent className="bg-slate-900 border-amber-400/20 text-white">
+                                                    <SelectContent className="bg-white border border-slate-200 text-slate-900">
                                                         <SelectItem value="B2B">B2B</SelectItem>
                                                         <SelectItem value="B2C">B2C</SelectItem>
                                                     </SelectContent>
                                                 </Select>
                                             </div>
                                             <div className="grid grid-cols-3 gap-4">
-                                                <div className="space-y-2">
-                                                    <Label className="text-amber-100">Customer Name *</Label>
+                                                <div className="space-y-2 relative" ref={customerDropdownRef}>
+                                                    <div className="flex items-center justify-between">
+                                                        <Label className="text-slate-800 text-sm font-semibold">Customer Name *</Label>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setIsCustomerDropdownOpen(false);
+                                                                setNewCustomerForm({
+                                                                    customerType: purchaseInvoice.customerType || "B2C",
+                                                                    name: purchaseInvoice.customerName || "",
+                                                                    phone: purchaseInvoice.customerPhone || "",
+                                                                    gstin: purchaseInvoice.customerGstin || "",
+                                                                });
+                                                                setIsAddCustomerOpen(true);
+                                                            }}
+                                                            className="text-xs text-indigo-700 hover:text-indigo-900 font-bold hover:underline bg-transparent border-0 p-0 shadow-none outline-none ring-0 focus:outline-none focus:ring-0 cursor-pointer"
+                                                            style={{ background: "transparent", border: "none", boxShadow: "none", padding: 0 }}
+                                                        >
+                                                            + Add Customer
+                                                        </button>
+                                                    </div>
                                                     <Input
                                                         value={purchaseInvoice.customerName}
-                                                        onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, customerName: e.target.value }))}
-                                                        className="bg-white/5 border-amber-400/30 text-amber-100"
-                                                        placeholder="Customer name"
+                                                        onChange={(e) => {
+                                                            setPurchaseInvoice(prev => ({ ...prev, customerName: e.target.value }));
+                                                            setIsCustomerDropdownOpen(true);
+                                                        }}
+                                                        onFocus={() => setIsCustomerDropdownOpen(true)}
+                                                        className="bg-white/5 border-amber-400/30 text-slate-900 placeholder:text-slate-400 focus:border-slate-400"
+                                                        placeholder="Search or enter customer name"
+                                                        autoComplete="off"
                                                     />
+                                                    {(() => {
+                                                        const filtered = accountCustomers.filter(cust =>
+                                                            !purchaseInvoice.customerName ||
+                                                            cust.name.toLowerCase().includes(purchaseInvoice.customerName.toLowerCase()) ||
+                                                            (cust.phone && cust.phone.includes(purchaseInvoice.customerName)) ||
+                                                            (cust.gstin && cust.gstin.toLowerCase().includes(purchaseInvoice.customerName.toLowerCase()))
+                                                        );
+
+                                                        if (!isCustomerDropdownOpen || filtered.length === 0) return null;
+
+                                                        return (
+                                                            <div className="absolute z-50 left-0 right-0 top-full mt-1.5 max-h-60 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-md p-1.5 space-y-1">
+                                                                {filtered.map((cust, idx) => (
+                                                                    <div
+                                                                        key={cust._id || `${cust.name}-${idx}`}
+                                                                        onClick={() => {
+                                                                            setPurchaseInvoice(prev => ({
+                                                                                ...prev,
+                                                                                customerName: cust.name,
+                                                                                customerPhone: cust.phone || "",
+                                                                                customerGstin: (cust.gstin || "").toUpperCase(),
+                                                                                customerType: cust.gstin ? 'B2B' : (cust.customerType || 'B2C'),
+                                                                            }));
+                                                                            setIsCustomerDropdownOpen(false);
+                                                                        }}
+                                                                        className="p-2.5 rounded-lg hover:bg-slate-50 cursor-pointer flex justify-between items-center text-xs text-left transition-colors border border-transparent hover:border-slate-100"
+                                                                    >
+                                                                        <div className="flex-1 min-w-0 pr-2">
+                                                                            <p className="font-semibold text-slate-900 truncate">{cust.name}</p>
+                                                                            {cust.phone && <p className="text-[11px] text-slate-500">{cust.phone}</p>}
+                                                                        </div>
+                                                                        <div className="text-right flex-shrink-0">
+                                                                            {cust.gstin ? (
+                                                                                <span className="inline-block px-1.5 py-0.5 text-[10px] font-bold rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                                                                    GST: {cust.gstin}
+                                                                                </span>
+                                                                            ) : (
+                                                                                <span className="inline-block px-1.5 py-0.5 text-[10px] rounded bg-slate-50 text-slate-500">
+                                                                                    B2C
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+                                                                    </div>
+                                                                ))}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setIsCustomerDropdownOpen(false);
+                                                                    }}
+                                                                    className="w-full py-1 text-[11px] text-slate-500 hover:text-slate-700 border-t border-slate-100 mt-1 text-center font-medium"
+                                                                >
+                                                                    Close
+                                                                </button>
+                                                            </div>
+                                                        );
+                                                    })()}
                                                 </div>
                                                 <div className="space-y-2">
                                                     <Label className="text-amber-100">Phone Number</Label>
@@ -2423,60 +2829,42 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                             </div>
                                         </div>
 
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                            <div className="space-y-2">
-                                                <div className="flex items-center justify-between">
-                                                    <Label className="text-amber-100 flex items-center gap-1.5">
-                                                        <Layout className="h-4 w-4 text-amber-400" />
-                                                        Theme Template
-                                                    </Label>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setIsEditingPurchaseTemplate(false);
-                                                            setIsPurchaseTemplateModalOpen(true);
-                                                        }}
-                                                        className="text-xs font-medium text-amber-400 hover:text-amber-300 underline"
-                                                    >
-                                                        Manage
-                                                    </button>
-                                                </div>
-                                                <Select
-                                                    value={selectedTemplateId}
-                                                    onValueChange={(val) => setSelectedTemplateId(val)}
+                                        <div className="space-y-2">
+                                            <div className="flex items-center justify-between">
+                                                <Label className="text-amber-100 flex items-center gap-1.5">
+                                                    <Layout className="h-4 w-4 text-amber-400" />
+                                                    Theme Template
+                                                </Label>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setIsEditingPurchaseTemplate(false);
+                                                        setIsPurchaseTemplateModalOpen(true);
+                                                    }}
+                                                    className="text-xs font-medium text-amber-400 hover:text-amber-300 underline"
                                                 >
-                                                    <SelectTrigger className="bg-white/5 border-amber-400/30 text-amber-100">
-                                                        <SelectValue placeholder="Select Template" />
-                                                    </SelectTrigger>
-                                                    <SelectContent className="bg-slate-900 border-amber-400/20 text-white max-h-48">
-                                                        {userTemplates.length === 0 ? (
-                                                            <SelectItem value="none" disabled>Default Template</SelectItem>
-                                                        ) : (
-                                                            userTemplates.map(t => (
-                                                                <SelectItem key={t._id} value={t._id}>
-                                                                    {t.name} {t.isDefault ? "(Default)" : ""}
-                                                                </SelectItem>
-                                                            ))
-                                                        )}
-                                                    </SelectContent>
-                                                </Select>
+                                                    Manage
+                                                </button>
                                             </div>
-                                            <div className="space-y-2">
-                                                <Label className="text-amber-100">Payment Method</Label>
-                                                <Select
-                                                    value={purchaseInvoice.paymentMethod}
-                                                    onValueChange={(val: PurchaseInvoice["paymentMethod"]) => setPurchaseInvoice(prev => ({ ...prev, paymentMethod: val }))}
-                                                >
-                                                    <SelectTrigger className="bg-white/5 border-amber-400/30 text-amber-100">
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent className="bg-slate-900 border-amber-400/20 text-white">
-                                                        {PAYMENT_METHODS.map(method => (
-                                                            <SelectItem key={method} value={method}>{method}</SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            </div>
+                                            <Select
+                                                value={selectedTemplateId}
+                                                onValueChange={(val) => setSelectedTemplateId(val)}
+                                            >
+                                                <SelectTrigger className="bg-white/5 border-amber-400/30 text-amber-100">
+                                                    <SelectValue placeholder="Select Template" />
+                                                </SelectTrigger>
+                                                <SelectContent className="bg-slate-900 border-amber-400/20 text-white max-h-48">
+                                                    {userTemplates.length === 0 ? (
+                                                        <SelectItem value="none" disabled>Default Template</SelectItem>
+                                                    ) : (
+                                                        userTemplates.map(t => (
+                                                            <SelectItem key={t._id} value={t._id}>
+                                                                {t.name} {t.isDefault ? "(Default)" : ""}
+                                                            </SelectItem>
+                                                        ))
+                                                    )}
+                                                </SelectContent>
+                                            </Select>
                                         </div>
                                         <div className="grid grid-cols-2 gap-4">
                                             <div className="space-y-2">
@@ -2664,12 +3052,13 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                         <div className="grid grid-cols-4 gap-4">
                                             <div className="space-y-2">
                                                 <Label className="text-amber-100">Qty *</Label>
-                                                <Input
-                                                    type="number"
+                                                <ZeroClearInput
                                                     value={purchaseNewItem.quantity}
-                                                    onChange={(e) => setPurchaseNewItem(prev => ({ ...prev, quantity: Number(e.target.value) }))}
+                                                    onChangeValue={(_, num) => setPurchaseNewItem(prev => ({ ...prev, quantity: num }))}
+                                                    allowDecimals={false}
+                                                    defaultZeroValue="0"
                                                     className="bg-white/5 border-amber-400/30 text-amber-100"
-                                                    min="1"
+                                                    placeholder="0"
                                                 />
                                             </div>
                                             <div className="space-y-2">
@@ -2690,20 +3079,23 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                             </div>
                                             <div className="space-y-2">
                                                 <Label className="text-amber-100">Price/Unit *</Label>
-                                                <Input
-                                                    type="number"
+                                                <ZeroClearInput
                                                     value={purchaseNewItem.pricePerUnit}
-                                                    onChange={(e) => setPurchaseNewItem(prev => ({ ...prev, pricePerUnit: Number(e.target.value) }))}
+                                                    onChangeValue={(_, num) => setPurchaseNewItem(prev => ({ ...prev, pricePerUnit: num }))}
+                                                    allowDecimals={true}
+                                                    defaultZeroValue="0"
                                                     className="bg-white/5 border-amber-400/30 text-amber-100"
                                                     placeholder="0.00"
                                                 />
                                             </div>
                                             <div className="space-y-2">
                                                 <Label className="text-amber-100">Discount %</Label>
-                                                <Input
-                                                    type="number"
+                                                <ZeroClearInput
                                                     value={purchaseNewItem.discountPercent}
-                                                    onChange={(e) => setPurchaseNewItem(prev => ({ ...prev, discountPercent: Number(e.target.value) }))}
+                                                    onChangeValue={(_, num) => setPurchaseNewItem(prev => ({ ...prev, discountPercent: num }))}
+                                                    allowDecimals={true}
+                                                    max={100}
+                                                    defaultZeroValue="0"
                                                     className="bg-white/5 border-amber-400/30 text-amber-100"
                                                     placeholder="0"
                                                 />
@@ -2878,39 +3270,57 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                             <span>₹{purchaseInvoice.total.toFixed(2)}</span>
                                         </div>
 
-                                        {/* Paid / Balance */}
+                                        {/* Paid / Balance & Payment Actions */}
                                         <div className="border-t border-amber-400/20 pt-3 space-y-3">
-                                            <div className="space-y-2">
-                                                {lastSavedPurchaseId && purchaseInvoice.status !== 'draft' && (
-                                                    <div className="space-y-3">
-                                                        {purchaseInvoice.paid > 0 && (
-                                                            <div className="flex justify-between items-center text-sm mb-2">
-                                                                <span className="text-amber-100">Amount Paid</span>
-                                                                <span className="font-bold text-emerald-400">₹{purchaseInvoice.paid.toFixed(2)}</span>
-                                                            </div>
-                                                        )}
-                                                        {purchaseInvoice.balance > 0 && (
-                                                            <Button
-                                                                onClick={() => {
-                                                                    setSelectedPaymentInvoiceId(lastSavedPurchaseId);
-                                                                    setPaymentForm(prev => ({ ...prev, amount: purchaseInvoice.balance }));
-                                                                    setIsRecordPaymentOpen(true);
-                                                                }}
-                                                                className="w-full bg-amber-500 hover:bg-amber-600 text-slate-900 rounded-xl py-6 font-bold flex items-center justify-center gap-2"
-                                                            >
-                                                                <CreditCard className="h-5 w-5" />
-                                                                Record Payment
-                                                            </Button>
-                                                        )}
-                                                        <Button onClick={() => downloadPurchaseInvoicePDF(purchaseInvoice)} variant="outline" className="w-full bg-white/5 border-amber-400/30 text-amber-200 hover:bg-white/10 rounded-xl py-6 font-bold flex items-center justify-center gap-2">
-                                                            <Printer className="h-5 w-5" />
-                                                            Print Invoice
-                                                        </Button>
-                                                    </div>
-                                                )}
-                                            </div>
+                                            {purchaseInvoice.paid > 0 && (
+                                                <div className="flex justify-between items-center text-sm mb-1">
+                                                    <span className="text-amber-100 font-semibold">Amount Paid</span>
+                                                    <span className="font-bold text-emerald-400">₹{purchaseInvoice.paid.toFixed(2)}</span>
+                                                </div>
+                                            )}
+
+                                            {purchaseInvoice.paymentMethod && (
+                                                <div className="flex justify-between items-center text-xs text-amber-200/80 mb-1">
+                                                    <span>Payment Method</span>
+                                                    <span className="font-semibold uppercase tracking-wider text-amber-300">
+                                                        {purchaseInvoice.paymentMethod.replace(/_/g, ' ')}
+                                                    </span>
+                                                </div>
+                                            )}
+
+                                            <Button
+                                                onClick={() => {
+                                                    if (purchaseInvoice.items.length === 0) {
+                                                        toast.error("Please add at least one item before recording payment.");
+                                                        return;
+                                                    }
+                                                    setSelectedPaymentInvoiceId(null);
+                                                    setPaymentForm(prev => ({
+                                                        ...prev,
+                                                        amount: purchaseInvoice.paid > 0 ? purchaseInvoice.paid : purchaseInvoice.total,
+                                                        paymentMethod: (purchaseInvoice.paymentMethod || 'cash').toLowerCase()
+                                                    }));
+                                                    setIsRecordPaymentOpen(true);
+                                                }}
+                                                className={`w-full font-bold rounded-xl py-6 shadow-sm transition-all flex items-center justify-center gap-2 ${
+                                                    isPaymentRecorded
+                                                        ? "bg-emerald-500 hover:bg-emerald-600 text-white"
+                                                        : "bg-amber-500 hover:bg-amber-600 text-slate-950"
+                                                }`}
+                                            >
+                                                <CreditCard className="h-5 w-5" />
+                                                {isPaymentRecorded ? "Edit / Update Payment" : "Record Payment"}
+                                            </Button>
+
+                                            {lastSavedPurchaseId && (
+                                                <Button onClick={() => downloadPurchaseInvoicePDF(purchaseInvoice)} variant="outline" className="w-full bg-white/5 border-amber-400/30 text-amber-200 hover:bg-white/10 rounded-xl py-4 font-bold flex items-center justify-center gap-2">
+                                                    <Printer className="h-5 w-5" />
+                                                    Print Invoice
+                                                </Button>
+                                            )}
+
                                             <div className="flex justify-between text-sm">
-                                                <span className="text-amber-300/70">Balance Due</span>
+                                                <span className="text-amber-300/70 font-semibold">Balance Due</span>
                                                 <span className={`font-bold ${purchaseInvoice.balance > 0 ? 'text-red-400' : 'text-emerald-400'}`}>
                                                     ₹{purchaseInvoice.balance.toFixed(2)}
                                                 </span>
@@ -2919,27 +3329,51 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
 
                                         {/* Action Buttons */}
                                         <div className="border-t border-amber-400/20 pt-3 space-y-2">
-                                                <div className="grid grid-cols-2 gap-2">
-                                                    <Button
-                                                        onClick={() => savePurchaseInvoice('draft')}
-                                                        disabled={isPurchaseSaving || (purchaseInvoice.status !== 'draft' && purchaseInvoice.status !== undefined)}
-                                                        variant="outline"
-                                                        className="w-full border-amber-400/30 text-amber-100 hover:bg-amber-400/10 font-bold h-12 rounded-xl"
-                                                    >
-                                                        Save Draft
-                                                    </Button>
-                                                    <Button
-                                                        onClick={() => savePurchaseInvoice('completed')}
-                                                        disabled={isPurchaseSaving || purchaseInvoice.items.length === 0}
-                                                        className="w-full bg-amber-600 hover:bg-amber-500 text-white font-bold h-12 rounded-xl"
-                                                    >
-                                                        {isPurchaseSaving ? (
-                                                            <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Saving...</>
-                                                        ) : (
-                                                            <><Save className="h-4 w-4 mr-2" /> Save Invoice</>
-                                                        )}
-                                                    </Button>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <Button
+                                                    onClick={() => savePurchaseInvoice('draft')}
+                                                    disabled={isPurchaseSaving || (purchaseInvoice.status !== 'draft' && purchaseInvoice.status !== undefined)}
+                                                    variant="outline"
+                                                    className="w-full border-amber-400/30 text-amber-100 hover:bg-amber-400/10 font-bold h-12 rounded-xl"
+                                                >
+                                                    Save Draft
+                                                </Button>
+                                                <Button
+                                                    onClick={() => {
+                                                        if (!isPaymentRecorded && !lastSavedPurchaseId) {
+                                                            toast.error("Please record payment before saving invoice.");
+                                                            setSelectedPaymentInvoiceId(null);
+                                                            setPaymentForm(prev => ({
+                                                                ...prev,
+                                                                amount: purchaseInvoice.total,
+                                                                paymentMethod: (purchaseInvoice.paymentMethod || 'cash').toLowerCase()
+                                                            }));
+                                                            setIsRecordPaymentOpen(true);
+                                                            return;
+                                                        }
+                                                        savePurchaseInvoice('completed');
+                                                    }}
+                                                    disabled={isPurchaseSaving || purchaseInvoice.items.length === 0 || (!isPaymentRecorded && !lastSavedPurchaseId)}
+                                                    className={`w-full font-bold h-12 rounded-xl transition-all duration-300 ${
+                                                        !isPaymentRecorded && !lastSavedPurchaseId
+                                                            ? "bg-slate-700/50 text-slate-400 cursor-not-allowed hover:bg-slate-700/50"
+                                                            : "bg-amber-600 hover:bg-amber-500 text-white"
+                                                    }`}
+                                                >
+                                                    {isPurchaseSaving ? (
+                                                        <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Saving...</>
+                                                    ) : (
+                                                        <><Save className="h-4 w-4 mr-2" /> Save Invoice</>
+                                                    )}
+                                                </Button>
+                                            </div>
+
+                                            {!isPaymentRecorded && !lastSavedPurchaseId && purchaseInvoice.items.length > 0 && (
+                                                <div className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-amber-500/10 border border-amber-400/30 text-amber-200 text-xs font-semibold">
+                                                    <CreditCard className="h-3.5 w-3.5 text-amber-400" />
+                                                    <span>Record payment above to enable Save Invoice</span>
                                                 </div>
+                                            )}
 
                                             <div className="grid grid-cols-1 gap-2">
                                                 <Button onClick={resetPurchaseForm} variant="outline" className="py-2 bg-white/5 border-amber-400/30 text-amber-200 hover:bg-white/10 text-sm rounded-xl font-bold">
@@ -3009,7 +3443,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                         <div className="bg-white/5 border border-amber-400/10 rounded-2xl p-4">
                                             <p className="text-xs text-amber-300/70 uppercase font-medium">Total Balance Due</p>
                                             <p className="text-2xl font-bold text-rose-400">
-                                                ₹{purchaseInvoices.reduce((sum, inv) => sum + (inv.balance || 0), 0).toFixed(2)}
+                                                ₹{purchaseInvoices.reduce((sum, inv) => sum + getPurchaseInvoiceBalance(inv), 0).toFixed(2)}
                                             </p>
                                         </div>
                                     </div>
@@ -3066,6 +3500,10 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                         <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">
                                                                             Partial
                                                                         </span>
+                                                                    ) : String(inv.paymentMethod || '').toLowerCase() === 'credit' ? (
+                                                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                                                                            Credit
+                                                                        </span>
                                                                     ) : (
                                                                         <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
                                                                             Unpaid
@@ -3078,7 +3516,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                     {inv.phone ? ` (${inv.phone})` : ''}
                                                                 </p>
                                                                 <p className="text-xs text-amber-300/70">
-                                                                    Date: {inv.billDate} | State: {inv.stateOfSupply} | Payment: {inv.paymentMethod || 'Cash'}
+                                                                    Date: {inv.billDate} | State: {inv.stateOfSupply} | Payment: {String(inv.paymentMethod || 'Cash').replace(/_/g, ' ')}
                                                                     {inv.customerName ? ` | Customer: ${inv.customerName}` : ''}
                                                                 </p>
                                                                 <p className="text-xs text-amber-400/60 mt-1">
@@ -3089,8 +3527,8 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between lg:justify-end gap-4 border-t lg:border-t-0 border-white/10 pt-3 lg:pt-0">
                                                                 <div className="text-left sm:text-right">
                                                                     <p className="text-xl font-bold text-emerald-400">₹{(inv.total || 0).toFixed(2)}</p>
-                                                                    {(inv.balance || 0) > 0 ? (
-                                                                        <p className="text-xs text-rose-400 font-semibold">Due: ₹{(inv.balance || 0).toFixed(2)}</p>
+                                                                    {getPurchaseInvoiceBalance(inv) > 0 ? (
+                                                                        <p className="text-xs text-rose-400 font-semibold">Due: ₹{getPurchaseInvoiceBalance(inv).toFixed(2)}</p>
                                                                     ) : (
                                                                         <p className="text-xs text-emerald-400 font-medium">Fully Paid</p>
                                                                     )}
@@ -3108,20 +3546,26 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                             Continue Draft
                                                                         </Button>
                                                                     ) : (
-                                                                        (inv.balance || 0) > 0 && (
+                                                                        getPurchaseInvoiceBalance(inv) > 0 && (
                                                                             <Button
-                                                                                size="sm"
-                                                                                variant="outline"
-                                                                                onClick={() => {
-                                                                                    setSelectedPaymentInvoiceId(inv._id);
-                                                                                    setPaymentForm(prev => ({ ...prev, amount: inv.balance || 0 }));
-                                                                                    setIsRecordPaymentOpen(true);
-                                                                                }}
-                                                                                className="bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-100 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
-                                                                            >
-                                                                                <CreditCard className="h-3.5 w-3.5 mr-1.5" />
-                                                                                Pay
-                                                                            </Button>
+                                                                            size="sm"
+                                                                            variant="outline"
+                                                                            onClick={() => {
+                                                                                setSelectedPaymentInvoiceId(inv._id);
+                                                                                setPaymentForm(prev => ({
+                                                                                    ...prev,
+                                                                                    amount: getPurchaseInvoiceBalance(inv),
+                                                                                    paymentMethod: (inv.paymentMethod && String(inv.paymentMethod).toLowerCase() !== 'credit'
+                                                                                        ? String(inv.paymentMethod).toLowerCase()
+                                                                                        : 'cash')
+                                                                                }));
+                                                                                setIsRecordPaymentOpen(true);
+                                                                            }}
+                                                                            className="bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-100 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
+                                                                        >
+                                                                            <CreditCard className="h-3.5 w-3.5 mr-1.5" />
+                                                                            Pay
+                                                                        </Button>
                                                                         )
                                                                     )}
 
@@ -4253,15 +4697,20 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                             }
 
                                             
-                                            if (sectionName === "banking" && purchaseConfig.banking?.show) {
+                                            const hasActiveBankInfo = Boolean(
+                                                (purchaseInvoice.bankName && purchaseInvoice.bankName.trim()) ||
+                                                (purchaseInvoice.accountNumber && purchaseInvoice.accountNumber.trim()) ||
+                                                (purchaseInvoice.ifscCode && purchaseInvoice.ifscCode.trim())
+                                            );
+                                            if (sectionName === "banking" && purchaseConfig.banking?.show && hasActiveBankInfo) {
                                                 return (
                                                     <div key="banking" className="mb-4 text-xs bg-slate-50 p-3 rounded-lg border border-slate-200">
                                                         <p className="font-bold text-slate-800 uppercase tracking-wider text-[10px] mb-1">{purchaseConfig.banking.label || "Banking Details"}</p>
                                                         <div className="grid grid-cols-2 gap-2 text-slate-600">
-                                                            <p><span className="font-medium text-slate-500">Bank Name:</span> HDFC Bank</p>
-                                                            <p><span className="font-medium text-slate-500">Account Type:</span> Current</p>
-                                                            <p><span className="font-medium text-slate-500">Account Number:</span> 50200012345678</p>
-                                                            <p><span className="font-medium text-slate-500">IFSC Code:</span> HDFC0001234</p>
+                                                            {purchaseInvoice.bankName && <p><span className="font-medium text-slate-500">Bank Name:</span> {purchaseInvoice.bankName}</p>}
+                                                            {purchaseInvoice.accountType && <p><span className="font-medium text-slate-500">Account Type:</span> {purchaseInvoice.accountType}</p>}
+                                                            {purchaseInvoice.accountNumber && <p><span className="font-medium text-slate-500">Account Number:</span> {purchaseInvoice.accountNumber}</p>}
+                                                            {purchaseInvoice.ifscCode && <p><span className="font-medium text-slate-500">IFSC Code:</span> {purchaseInvoice.ifscCode}</p>}
                                                         </div>
                                                     </div>
                                                 );
@@ -4459,11 +4908,13 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                     <Label className="text-slate-800 text-sm font-semibold">Payment Amount (₹)</Label>
                                     <div className="relative">
                                         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 font-medium">₹</span>
-                                        <Input
-                                            type="number"
+                                        <ZeroClearInput
                                             value={paymentForm.amount}
-                                            onChange={(e) => setPaymentForm(prev => ({ ...prev, amount: parseFloat(e.target.value) || 0 }))}
+                                            onChangeValue={(_, num) => setPaymentForm(prev => ({ ...prev, amount: num }))}
+                                            allowDecimals={true}
+                                            defaultZeroValue="0"
                                             className="pl-8 rounded-xl border-slate-200 font-bold text-slate-900"
+                                            placeholder="0.00"
                                         />
                                     </div>
                                 </div>
@@ -4481,7 +4932,18 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                         <Label className="text-slate-800 text-sm font-semibold">Method</Label>
                                         <Select
                                             value={paymentForm.paymentMethod}
-                                            onValueChange={(val) => setPaymentForm(prev => ({ ...prev, paymentMethod: val }))}
+                                            onValueChange={(val) => {
+                                                setPaymentForm(prev => {
+                                                    const nextMethod = val;
+                                                    let nextAmount = prev.amount;
+                                                    if (nextMethod === 'credit' && (!prev.amount || prev.amount === purchaseInvoice.total)) {
+                                                        nextAmount = 0;
+                                                    } else if (nextMethod !== 'credit' && prev.amount === 0) {
+                                                        nextAmount = selectedPaymentInvoiceId ? (prev.amount || 0) : purchaseInvoice.total;
+                                                    }
+                                                    return { ...prev, paymentMethod: nextMethod, amount: nextAmount };
+                                                });
+                                            }}
                                         >
                                             <SelectTrigger className="rounded-xl border-slate-200 text-slate-900">
                                                 <SelectValue />
@@ -4489,11 +4951,24 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                             <SelectContent className="bg-white text-slate-900 border-slate-200">
                                                 <SelectItem value="cash">Cash</SelectItem>
                                                 <SelectItem value="upi">UPI</SelectItem>
+                                                <SelectItem value="card">Card</SelectItem>
+                                                <SelectItem value="credit">Credit</SelectItem>
                                                 <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
+                                                <SelectItem value="credit_card">Credit Card</SelectItem>
                                                 <SelectItem value="cheque">Cheque</SelectItem>
+                                                <SelectItem value="netbanking">Netbanking</SelectItem>
                                             </SelectContent>
                                         </Select>
                                     </div>
+                                </div>
+                                <div className="space-y-1.5">
+                                    <Label className="text-slate-800 text-sm font-semibold">Deposit To</Label>
+                                    <Input
+                                        value={paymentForm.depositAccount}
+                                        onChange={(e) => setPaymentForm(prev => ({ ...prev, depositAccount: e.target.value }))}
+                                        placeholder="e.g. Cash/Bank"
+                                        className="rounded-xl border-slate-200 text-slate-900"
+                                    />
                                 </div>
                                 <div className="space-y-1.5">
                                     <Label className="text-slate-800 text-sm font-semibold">Reference Number</Label>
@@ -4519,6 +4994,73 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                 <Button variant="outline" onClick={() => setIsRecordPaymentOpen(false)} className="rounded-full">Cancel</Button>
                                 <Button onClick={handleRecordPaymentSubmit} className="rounded-full bg-slate-950 text-white hover:bg-slate-850">Apply Payment</Button>
                             </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+            {/* Add Customer Modal for Purchase Invoice */}
+            {isAddCustomerOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+                    <div className="bg-white rounded-[32px] border border-slate-100 shadow-2xl p-6 w-full max-w-lg animate-in fade-in zoom-in duration-200">
+                        <div className="flex justify-between items-center pb-4 border-b border-slate-100">
+                            <h3 className="text-xl font-bold text-slate-900">Add New Customer</h3>
+                            <button onClick={() => setIsAddCustomerOpen(false)} className="text-slate-400 hover:text-slate-600">
+                                <X className="h-6 w-6" />
+                            </button>
+                        </div>
+                        <div className="mt-4 space-y-4 max-h-[70vh] overflow-y-auto pr-1">
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-800 text-sm font-semibold">Customer Type</Label>
+                                <Select
+                                    value={newCustomerForm.customerType}
+                                    onValueChange={(val: "B2B" | "B2C") => setNewCustomerForm(prev => ({
+                                        ...prev,
+                                        customerType: val,
+                                        gstin: val === "B2C" ? "" : prev.gstin
+                                    }))}
+                                >
+                                    <SelectTrigger className="rounded-xl border-slate-200 text-slate-900 bg-white">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-white text-slate-900 border-slate-200">
+                                        <SelectItem value="B2B">B2B</SelectItem>
+                                        <SelectItem value="B2C">B2C</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-800 text-sm font-semibold">Customer Name *</Label>
+                                <Input
+                                    value={newCustomerForm.name}
+                                    onChange={(e) => setNewCustomerForm(prev => ({ ...prev, name: e.target.value }))}
+                                    placeholder="Enter customer name"
+                                    className="rounded-xl border-slate-200 text-slate-900"
+                                />
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-800 text-sm font-semibold">Phone Number</Label>
+                                <Input
+                                    value={newCustomerForm.phone}
+                                    onChange={(e) => setNewCustomerForm(prev => ({ ...prev, phone: e.target.value }))}
+                                    placeholder="Customer phone"
+                                    className="rounded-xl border-slate-200 text-slate-900"
+                                />
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label className="text-slate-800 text-sm font-semibold">
+                                    GSTIN {newCustomerForm.customerType === 'B2B' ? '*' : '(optional)'}
+                                </Label>
+                                <Input
+                                    value={newCustomerForm.gstin}
+                                    onChange={(e) => setNewCustomerForm(prev => ({ ...prev, gstin: e.target.value.toUpperCase() }))}
+                                    placeholder={newCustomerForm.customerType === 'B2B' ? "Customer GSTIN" : "Optional for B2C"}
+                                    className="rounded-xl border-slate-200 text-slate-900 uppercase"
+                                />
+                            </div>
+                        </div>
+                        <div className="mt-6 flex justify-end gap-3 border-t border-slate-100 pt-4">
+                            <Button variant="outline" onClick={() => setIsAddCustomerOpen(false)} className="rounded-full">Cancel</Button>
+                            <Button onClick={handleCreateCustomer} className="rounded-full bg-slate-950 text-white hover:bg-slate-850">Create Customer</Button>
                         </div>
                     </div>
                 </div>

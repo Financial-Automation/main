@@ -36,3 +36,4 @@ backend/venv/
 .env.*
 backend/.env
 backend/.env.*
+.deploy-sha

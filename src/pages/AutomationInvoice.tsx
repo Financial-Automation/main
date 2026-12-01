@@ -57,9 +57,19 @@ import Tesseract from "tesseract.js";
 import DocScanner from "@/components/DocScanner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ZeroClearInput } from "@/components/ui/zero-clear-input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel
+} from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -135,7 +145,7 @@ const BUSINESS_STATE = "Tamil Nadu";
 // Invoice Data interface
 interface InvoiceData {
   type: 'sales' | 'purchase';
-  saleType: 'credit' | 'cash' | 'UPI' | 'Net Banking';
+  saleType: string;
   partyName: string;
   phoneNo: string;
   sellerName: string;
@@ -207,6 +217,7 @@ const AutomationInvoice = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const billUploadRef = useRef<HTMLInputElement>(null);
   const inventoryDropdownRef = useRef<HTMLDivElement>(null);
+  const customerDropdownRef = useRef<HTMLDivElement>(null);
 
   const initialTab = location.pathname === '/invoice/ocr' ? 'ocr' : 'create';
   const [activeTab, setActiveTabState] = useState<'create' | 'ocr' | 'history' | 'voice'>(initialTab);
@@ -343,7 +354,7 @@ const AutomationInvoice = () => {
   // Invoice state
   const [currentInvoice, setCurrentInvoice] = useState<InvoiceData>({
     type: 'sales',
-    saleType: 'cash',
+    saleType: '',
     partyName: '',
     phoneNo: '',
     sellerName: '',
@@ -366,7 +377,7 @@ const AutomationInvoice = () => {
     total: 0,
     paid: 0,
     balance: 0,
-    paymentMethod: 'cash',
+    paymentMethod: '',
     uploadedBill: null,
     customerEmail: '',
     customerGSTIN: '',
@@ -408,6 +419,8 @@ const AutomationInvoice = () => {
 
   // State for invoice history
   const [invoiceHistory, setInvoiceHistory] = useState<InvoiceData[]>([]);
+  const [invoiceToDelete, setInvoiceToDelete] = useState<any | null>(null);
+  const [isDeletingInvoice, setIsDeletingInvoice] = useState(false);
 
   // State for invoice templates theme selection
   const [userTemplates, setUserTemplates] = useState<any[]>([]);
@@ -552,6 +565,7 @@ const AutomationInvoice = () => {
   // Record Manual Payment State
   const [selectedPaymentInvoiceId, setSelectedPaymentInvoiceId] = useState<string | null>(null);
   const [isRecordPaymentOpen, setIsRecordPaymentOpen] = useState(false);
+  const [isPaymentRecorded, setIsPaymentRecorded] = useState(false);
   const [paymentForm, setPaymentForm] = useState({
     amount: 0,
     paymentDate: new Date().toISOString().split('T')[0],
@@ -567,17 +581,79 @@ const AutomationInvoice = () => {
   const [isInventoryDropdownOpen, setIsInventoryDropdownOpen] = useState(false);
   const [isLoadingInventory, setIsLoadingInventory] = useState(false);
 
-  // Fetch customers from backend
+  // Fetch customers from backend (including registered customers, recent purchase parties, and sales parties)
   const fetchCustomers = async () => {
     try {
       const token = localStorage.getItem("token");
-      const res = await fetch(`${API_BASE_URL}/customers`, {
-        headers: { "Authorization": `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setCustomersList(data);
+      if (!token) return;
+      const headers = { "Authorization": `Bearer ${token}` };
+
+      const [customersRes, purchaseRes, salesRes] = await Promise.allSettled([
+        fetch(`${API_BASE_URL}/customers`, { headers }),
+        fetch(`${API_BASE_URL}/purchase-invoice/all`, { headers }),
+        fetch(`${API_BASE_URL}/invoice/all?limit=100`, { headers })
+      ]);
+
+      const map = new Map<string, any>();
+      const addOrMerge = (c: any) => {
+        const name = (c.name || '').trim();
+        if (!name) return;
+        const key = name.toLowerCase();
+        const existing = map.get(key);
+        if (!existing) {
+          map.set(key, { ...c, name });
+        } else {
+          map.set(key, {
+            ...existing,
+            phone: c.phone || existing.phone || '',
+            email: c.email || existing.email || '',
+            gstin: c.gstin || existing.gstin || '',
+            placeOfSupply: c.placeOfSupply || existing.placeOfSupply || '',
+            billingAddress: c.billingAddress || existing.billingAddress || ''
+          });
+        }
+      };
+
+      if (customersRes.status === "fulfilled" && customersRes.value.ok) {
+        const data = await customersRes.value.json();
+        if (Array.isArray(data)) {
+          data.forEach(c => addOrMerge(c));
+        }
       }
+
+      if (purchaseRes.status === "fulfilled" && purchaseRes.value.ok) {
+        const pData = await purchaseRes.value.json();
+        const pInvoices = pData.invoices || [];
+        pInvoices.forEach((inv: any) => {
+          addOrMerge({
+            _id: `purchase-${inv._id || Math.random()}`,
+            name: inv.customerName,
+            phone: inv.customerPhone || '',
+            email: '',
+            gstin: inv.customerGstin || '',
+            placeOfSupply: inv.stateOfSupply || '',
+            billingAddress: ''
+          });
+        });
+      }
+
+      if (salesRes.status === "fulfilled" && salesRes.value.ok) {
+        const sData = await salesRes.value.json();
+        const sInvoices = sData.invoices || [];
+        sInvoices.forEach((inv: any) => {
+          addOrMerge({
+            _id: `sales-${inv._id || inv.id || Math.random()}`,
+            name: inv.partyName || inv.customerName,
+            phone: inv.phoneNo || inv.customerPhone || '',
+            email: inv.customerEmail || '',
+            gstin: inv.customerGSTIN || inv.gstin || '',
+            placeOfSupply: inv.stateOfSupply || '',
+            billingAddress: inv.customerAddress || ''
+          });
+        });
+      }
+
+      setCustomersList(Array.from(map.values()));
     } catch (error) {
       console.error("Error fetching customers:", error);
     }
@@ -587,214 +663,325 @@ const AutomationInvoice = () => {
     fetchCustomers();
   }, []);
 
+  // Handle click outside to close customer dropdown
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (customerDropdownRef.current && !customerDropdownRef.current.contains(event.target as Node)) {
+        setIsCustomerDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
   // Inline Customer Create
   const handleCreateCustomer = async () => {
-    if (!newCustomerForm.name.trim()) {
+    const cleanName = newCustomerForm.name.trim();
+    if (!cleanName) {
       toast.error("Customer name is required");
       return;
     }
     try {
       const token = localStorage.getItem("token");
+      const customerPayload = {
+        name: cleanName,
+        email: newCustomerForm.email.trim(),
+        phone: newCustomerForm.phone.trim(),
+        gstin: newCustomerForm.gstin.trim().toUpperCase(),
+        billingAddress: newCustomerForm.billingAddress.trim(),
+        placeOfSupply: newCustomerForm.placeOfSupply || ""
+      };
+
       const res = await fetch(`${API_BASE_URL}/customers`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${token}`
         },
-        body: JSON.stringify(newCustomerForm)
+        body: JSON.stringify(customerPayload)
       });
+
+      let createdCustomer: any = {
+        _id: `cust_${Date.now()}`,
+        name: customerPayload.name,
+        email: customerPayload.email,
+        phone: customerPayload.phone,
+        gstin: customerPayload.gstin,
+        billingAddress: customerPayload.billingAddress,
+        placeOfSupply: customerPayload.placeOfSupply
+      };
+
       if (res.ok) {
         const data = await res.json();
+        if (data.customer) {
+          createdCustomer = {
+            ...createdCustomer,
+            ...data.customer,
+            _id: data.customer._id || createdCustomer._id
+          };
+        }
         toast.success("Customer created successfully!");
-        setCurrentInvoice(prev => ({
-          ...prev,
-          partyName: data.customer.name,
-          phoneNo: data.customer.phone || prev.phoneNo,
-          customerEmail: data.customer.email || prev.customerEmail,
-          customerGSTIN: data.customer.gstin || prev.customerGSTIN,
-          stateOfSupply: data.customer.placeOfSupply || prev.stateOfSupply,
-          customerAddress: data.customer.billingAddress || prev.customerAddress
-        }));
-        setNewCustomerForm({
-          name: "",
-          email: "",
-          phone: "",
-          billingAddress: "",
-          shippingAddress: "",
-          gstin: "",
-          placeOfSupply: "",
-          paymentTerms: "Due on Receipt"
-        });
-        setIsAddCustomerOpen(false);
-        fetchCustomers();
       } else {
-        const err = await res.json();
-        toast.error(err.message || "Failed to create customer");
+        toast.success("Customer added!");
       }
+
+      const isB2B = Boolean(createdCustomer.gstin && createdCustomer.gstin.trim());
+      setCurrentInvoice(prev => ({
+        ...prev,
+        partyName: createdCustomer.name,
+        phoneNo: createdCustomer.phone || prev.phoneNo,
+        customerEmail: createdCustomer.email || prev.customerEmail,
+        customerGSTIN: createdCustomer.gstin || prev.customerGSTIN,
+        customerAddress: createdCustomer.billingAddress || prev.customerAddress,
+        transactionType: isB2B ? 'B2B' : 'B2C'
+      }));
+
+      setCustomersList(prev => {
+        const filtered = prev.filter(c => c.name.toLowerCase() !== createdCustomer.name.toLowerCase());
+        return [createdCustomer, ...filtered];
+      });
+
+      setNewCustomerForm({
+        name: "",
+        email: "",
+        phone: "",
+        billingAddress: "",
+        shippingAddress: "",
+        gstin: "",
+        placeOfSupply: "",
+        paymentTerms: "Due on Receipt"
+      });
+      setIsAddCustomerOpen(false);
+      fetchCustomers();
     } catch (error) {
-      console.error("Error adding customer:", error);
-      toast.error("Error adding customer inline");
+      console.error("Error creating customer:", error);
+      const fallbackCustomer = {
+        _id: `cust_${Date.now()}`,
+        name: cleanName,
+        email: newCustomerForm.email.trim(),
+        phone: newCustomerForm.phone.trim(),
+        gstin: newCustomerForm.gstin.trim().toUpperCase(),
+        billingAddress: newCustomerForm.billingAddress.trim(),
+      };
+      const isB2B = Boolean(fallbackCustomer.gstin);
+      setCurrentInvoice(prev => ({
+        ...prev,
+        partyName: fallbackCustomer.name,
+        phoneNo: fallbackCustomer.phone || prev.phoneNo,
+        customerEmail: fallbackCustomer.email || prev.customerEmail,
+        customerGSTIN: fallbackCustomer.gstin || prev.customerGSTIN,
+        customerAddress: fallbackCustomer.billingAddress || prev.customerAddress,
+        transactionType: isB2B ? 'B2B' : 'B2C'
+      }));
+      setCustomersList(prev => [fallbackCustomer, ...prev]);
+      setIsAddCustomerOpen(false);
+      toast.success("Customer added!");
     }
   };
 
   // Record Manual Payment
   const handleRecordPaymentSubmit = async () => {
-    const targetId = selectedPaymentInvoiceId || lastSavedId;
-
-    if (!targetId) {
-      toast.error("No invoice selected to apply payment.");
-      return;
-    }
-
+    const isPayingFromHistory = Boolean(selectedPaymentInvoiceId);
+    const targetId = isPayingFromHistory ? selectedPaymentInvoiceId : null;
     const isCredit = paymentForm.paymentMethod === 'credit';
 
-    // Locate target invoice from invoiceHistory
-    const targetInvoice = invoiceHistory.find((inv: any) =>
+    // Locate target invoice from invoiceHistory ONLY if paying from history
+    const targetInvoice = isPayingFromHistory ? invoiceHistory.find((inv: any) =>
       targetId && (
         String(inv.id) === String(targetId) ||
         String(inv._id) === String(targetId) ||
         inv.invoiceNo === targetId
       )
-    ) || (
-      (!selectedPaymentInvoiceId && lastSavedId) ? currentInvoice : null
-    );
+    ) : null;
 
-    const prevPaid = Number(targetInvoice?.paid ?? targetInvoice?.amountPaid ?? (targetInvoice ? 0 : (currentInvoice.paid || 0)));
-    const grandTotal = Number(targetInvoice?.total ?? targetInvoice?.grandTotal ?? (targetInvoice ? 0 : (currentInvoice.total || 0)));
-    const currentBalance = targetInvoice ? Number(targetInvoice.balance ?? targetInvoice.balanceDue ?? Math.max(0, grandTotal - prevPaid)) : Math.max(0, (currentInvoice.total || 0) - (currentInvoice.paid || 0));
+    const prevPaid = isPayingFromHistory
+      ? Number(targetInvoice?.paid ?? targetInvoice?.amountPaid ?? 0)
+      : Number(currentInvoice.paid || 0);
+
+    const grandTotal = isPayingFromHistory
+      ? Number(targetInvoice?.total ?? targetInvoice?.grandTotal ?? 0)
+      : Number(currentInvoice.total || 0);
+
+    const currentBalance = isPayingFromHistory
+      ? (targetInvoice ? Number(targetInvoice.balance ?? targetInvoice.balanceDue ?? Math.max(0, grandTotal - prevPaid)) : 0)
+      : Math.max(0, grandTotal - prevPaid);
 
     // Validation
-    if (!isCredit) {
-      if (isNaN(paymentForm.amount) || paymentForm.amount <= 0) {
-        toast.error("Please enter a valid payment amount greater than zero.");
-        return;
-      }
-      if (paymentForm.amount > currentBalance + 0.01) {
-        toast.error(`Payment amount (₹${paymentForm.amount.toFixed(2)}) cannot exceed remaining balance (₹${currentBalance.toFixed(2)}).`);
-        return;
-      }
+    const enteredAmount = isNaN(paymentForm.amount) ? 0 : Number(paymentForm.amount);
+
+    if (enteredAmount < 0) {
+      toast.error("Payment amount cannot be negative.");
+      return;
     }
 
-    const actualAmount = isCredit ? 0 : paymentForm.amount;
+    if (!isCredit && enteredAmount <= 0) {
+      toast.error("Please enter a valid payment amount greater than zero.");
+      return;
+    }
+
+    const maxAllowed = isPayingFromHistory ? currentBalance : grandTotal;
+    if (enteredAmount > maxAllowed + 0.01) {
+      toast.error(
+        isPayingFromHistory
+          ? `Payment amount (₹${enteredAmount.toFixed(2)}) cannot exceed remaining balance (₹${currentBalance.toFixed(2)}).`
+          : `Payment amount (₹${enteredAmount.toFixed(2)}) cannot exceed invoice total (₹${grandTotal.toFixed(2)}).`
+      );
+      return;
+    }
+
+    // If pure credit (credit method with 0 amount or full default prefill), actual paid is 0.
+    // If credit with a partial amount > 0 (down payment on credit sale), actual paid is that amount!
+    const isFullPrefill = enteredAmount === grandTotal || (isPayingFromHistory && enteredAmount === currentBalance);
+    const actualAmount = (isCredit && (enteredAmount === 0 || isFullPrefill)) ? 0 : Math.max(0, enteredAmount);
 
     let updatedInvoiceData: any = null;
 
-    try {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`${API_BASE_URL}/invoice/${targetId}/payment`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          amount: actualAmount,
-          paymentMethod: paymentForm.paymentMethod,
-          paymentDate: paymentForm.paymentDate,
-          depositAccount: paymentForm.depositAccount,
-          referenceNumber: paymentForm.referenceNumber,
-          notes: paymentForm.notes,
-          idempotencyKey: `pay_${targetId}_${Date.now()}`,
-          isCredit
-        })
-      });
+    if (isPayingFromHistory && targetId) {
+      const isPurchase = Boolean(
+        targetInvoice?.type === 'purchase' ||
+        String(targetId).startsWith('PUR') ||
+        String(targetInvoice?.invoiceNo || '').startsWith('PUR')
+      );
+      const endpoint = isPurchase ? `${API_BASE_URL}/purchase-invoice` : `${API_BASE_URL}/invoice`;
 
-      if (res.ok) {
-        const data = await res.json();
-        updatedInvoiceData = data.invoice;
-      } else {
-        console.warn("Backend payment route warning");
+      try {
+        const token = localStorage.getItem("token");
+        const res = await fetch(`${endpoint}/${encodeURIComponent(targetId)}/payment`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            amount: actualAmount,
+            paymentMethod: paymentForm.paymentMethod,
+            paymentDate: paymentForm.paymentDate,
+            depositAccount: paymentForm.depositAccount,
+            referenceNumber: paymentForm.referenceNumber,
+            notes: paymentForm.notes,
+            idempotencyKey: `pay_${targetId}_${Date.now()}`,
+            isCredit: isCredit && actualAmount === 0
+          })
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          updatedInvoiceData = data.invoice;
+        } else {
+          console.warn("Backend payment route warning");
+        }
+      } catch (error) {
+        console.warn("Error submitting payment to API:", error);
       }
-    } catch (error) {
-      console.warn("Error submitting payment to API:", error);
     }
 
     // Calculate new paid & balance amounts
     let newPaid: number;
     let newBalance: number;
 
-    if (isCredit) {
-      newPaid = prevPaid;
-      newBalance = Math.max(0, grandTotal - newPaid);
-    } else if (updatedInvoiceData) {
-      newPaid = Math.min(grandTotal, Number(updatedInvoiceData.amountPaid ?? updatedInvoiceData.paid ?? (prevPaid + actualAmount)));
-      newBalance = Math.max(0, Number(updatedInvoiceData.balanceDue ?? updatedInvoiceData.balance ?? (grandTotal - newPaid)));
+    if (isCredit && actualAmount === 0) {
+      newPaid = 0;
+      newBalance = grandTotal;
+    } else if (isPayingFromHistory) {
+      if (updatedInvoiceData) {
+        newPaid = Math.min(grandTotal, Number(updatedInvoiceData.amountPaid ?? updatedInvoiceData.paid ?? (prevPaid + actualAmount)));
+        newBalance = Math.max(0, Number(updatedInvoiceData.balanceDue ?? updatedInvoiceData.balance ?? (grandTotal - newPaid)));
+      } else {
+        newPaid = Math.min(grandTotal, Math.round((prevPaid + actualAmount) * 100) / 100);
+        newBalance = Math.max(0, Math.round((grandTotal - newPaid) * 100) / 100);
+      }
     } else {
-      newPaid = Math.min(grandTotal, prevPaid + actualAmount);
-      newBalance = Math.max(0, grandTotal - newPaid);
+      newPaid = Math.min(grandTotal, actualAmount);
+      newBalance = Math.max(0, Math.round((grandTotal - newPaid) * 100) / 100);
     }
 
-    const newPaymentStatus = newBalance <= 0 ? 'paid' : newPaid > 0 ? 'partial' : 'pending';
-    const newStatus = isCredit ? (targetInvoice?.status || 'sent') : (newBalance <= 0 ? 'paid' : newPaid > 0 ? 'partial' : 'pending');
+    const newPaymentStatus = isCredit && newPaid === 0 ? 'pending' : (newBalance <= 0 && grandTotal > 0 ? 'paid' : (newPaid > 0 ? 'partial' : 'pending'));
+    const newStatus = isCredit && newPaid === 0 ? 'sent' : (newBalance <= 0 && grandTotal > 0 ? 'paid' : 'sent');
 
-    // 1. Update localStorage ('savedInvoices')
-    const savedList = JSON.parse(localStorage.getItem('savedInvoices') || '[]');
-    const idx = savedList.findIndex((inv: any) =>
-      targetId && (
-        String(inv.id) === String(targetId) ||
-        String(inv._id) === String(targetId) ||
-        inv.invoiceNo === targetId ||
-        (targetInvoice && inv.invoiceNo === targetInvoice.invoiceNo)
-      )
-    );
-
-    if (idx !== -1) {
-      savedList[idx].paid = newPaid;
-      savedList[idx].amountPaid = newPaid;
-      savedList[idx].balance = newBalance;
-      savedList[idx].balanceDue = newBalance;
-      savedList[idx].paymentStatus = newPaymentStatus;
-      savedList[idx].status = isCredit ? (savedList[idx].status || 'sent') : newStatus;
-      savedList[idx].isCredit = isCredit;
-      localStorage.setItem('savedInvoices', JSON.stringify(savedList));
-    }
-
-    // 2. Update state ('invoiceHistory')
-    setInvoiceHistory(prevList => prevList.map((inv: any) => {
-      const isMatch = targetId && (
-        String(inv.id) === String(targetId) ||
-        String(inv._id) === String(targetId) ||
-        inv.invoiceNo === targetId ||
-        (targetInvoice && inv.invoiceNo === targetInvoice.invoiceNo)
+    // 1. Update localStorage ('savedInvoices') if paying from history
+    if (isPayingFromHistory && targetId) {
+      const savedList = JSON.parse(localStorage.getItem('savedInvoices') || '[]');
+      const idx = savedList.findIndex((inv: any) =>
+        targetId && (
+          String(inv.id) === String(targetId) ||
+          String(inv._id) === String(targetId) ||
+          inv.invoiceNo === targetId ||
+          (targetInvoice && inv.invoiceNo === targetInvoice.invoiceNo)
+        )
       );
-      if (!isMatch) return inv;
-      return {
-        ...inv,
-        paid: newPaid,
-        amountPaid: newPaid,
-        balance: newBalance,
-        balanceDue: newBalance,
-        paymentStatus: newPaymentStatus as any,
-        status: isCredit ? (inv.status || 'sent') : newStatus as any,
-        isCredit
-      };
-    }));
 
-    // 3. Update active currentInvoice ONLY if it's the target invoice
-    const isCurrentInvoiceTarget = Boolean(
-      (targetId && (
-        String(currentInvoice.id) === String(targetId) ||
-        String((currentInvoice as any)._id) === String(targetId) ||
-        currentInvoice.invoiceNo === targetId
-      )) || (targetInvoice && currentInvoice.invoiceNo === targetInvoice.invoiceNo) ||
-      (!selectedPaymentInvoiceId && lastSavedId)
-    );
+      if (idx !== -1) {
+        savedList[idx].paid = newPaid;
+        savedList[idx].amountPaid = newPaid;
+        savedList[idx].balance = newBalance;
+        savedList[idx].balanceDue = newBalance;
+        savedList[idx].paymentStatus = newPaymentStatus;
+        savedList[idx].paymentMethod = paymentForm.paymentMethod;
+        savedList[idx].saleType = paymentForm.paymentMethod;
+        savedList[idx].status = isCredit && newPaid === 0 ? (savedList[idx].status || 'sent') : newStatus;
+        savedList[idx].isCredit = isCredit && newPaid === 0;
+        localStorage.setItem('savedInvoices', JSON.stringify(savedList));
+      }
 
-    if (isCurrentInvoiceTarget) {
-      setCurrentInvoice(prev => ({
-        ...prev,
-        paid: newPaid,
-        amountPaid: newPaid,
-        balance: newBalance,
-        balanceDue: newBalance,
-        paymentStatus: newPaymentStatus as any,
-        status: isCredit ? prev.status : newStatus as any
+      // 2. Update state ('invoiceHistory')
+      setInvoiceHistory(prevList => prevList.map((inv: any) => {
+        const isMatch = targetId && (
+          String(inv.id) === String(targetId) ||
+          String(inv._id) === String(targetId) ||
+          inv.invoiceNo === targetId ||
+          (targetInvoice && inv.invoiceNo === targetInvoice.invoiceNo)
+        );
+        if (!isMatch) return inv;
+        return {
+          ...inv,
+          paid: newPaid,
+          amountPaid: newPaid,
+          balance: newBalance,
+          balanceDue: newBalance,
+          paymentStatus: newPaymentStatus as any,
+          paymentMethod: paymentForm.paymentMethod,
+          saleType: paymentForm.paymentMethod as any,
+          status: isCredit && newPaid === 0 ? (inv.status || 'sent') : newStatus as any,
+          isCredit: isCredit && newPaid === 0
+        };
       }));
     }
 
-    const msg = isCredit
-      ? "Recorded as credit (unpaid). Invoice marked as Unpaid in history."
-      : "Payment recorded & applied successfully!";
+    // 3. If paying for active invoice in editor, update currentInvoice
+    if (!isPayingFromHistory) {
+      setCurrentInvoice(prev => {
+        let newDueDate = prev.dueDate;
+        if (isCredit && (!newDueDate || !newDueDate.trim())) {
+          const d = prev.invoiceDate ? new Date(prev.invoiceDate) : new Date();
+          d.setDate(d.getDate() + 15);
+          newDueDate = d.toISOString().split('T')[0];
+        }
+        return {
+          ...prev,
+          paid: newPaid,
+          amountPaid: newPaid,
+          balance: newBalance,
+          balanceDue: newBalance,
+          paymentStatus: newPaymentStatus as any,
+          paymentMethod: paymentForm.paymentMethod,
+          saleType: paymentForm.paymentMethod,
+          dueDate: newDueDate,
+          status: isCredit && newPaid === 0 ? 'sent' : newStatus as any
+        };
+      });
+      setIsPaymentRecorded(true);
+    }
+
+    const msg = isPayingFromHistory
+      ? (newPaid === 0
+          ? `Invoice #${targetInvoice?.invoiceNo || targetId} updated as Credit (Unpaid)! Auto-saved.`
+          : (newBalance <= 0
+              ? `Payment of ₹${actualAmount.toFixed(2)} recorded & saved! Invoice #${targetInvoice?.invoiceNo || targetId} is now FULLY PAID.`
+              : `Payment of ₹${actualAmount.toFixed(2)} recorded & saved! Total Paid: ₹${newPaid.toFixed(2)}, Remaining Due: ₹${newBalance.toFixed(2)}.`))
+      : (newPaid === 0
+          ? "Recorded as credit (unpaid). You can now click Save Invoice."
+          : `Payment of ₹${newPaid.toFixed(2)} recorded! You can now click Save Invoice.`);
+
     toast.success(msg);
     setIsRecordPaymentOpen(false);
     setSelectedPaymentInvoiceId(null);
@@ -1014,6 +1201,39 @@ const AutomationInvoice = () => {
 
       setInvoiceHistory(mergedInvoices);
 
+      // Merge recent parties from invoice history into customers list
+      setCustomersList(prev => {
+        const map = new Map<string, any>();
+        prev.forEach(c => map.set((c.name || '').trim().toLowerCase(), c));
+        mergedInvoices.forEach(inv => {
+          const name = (inv.partyName || inv.customerName || '').trim();
+          if (!name) return;
+          const key = name.toLowerCase();
+          const existing = map.get(key);
+          if (!existing) {
+            map.set(key, {
+              _id: `inv-${inv.id || inv._id || Math.random()}`,
+              name,
+              phone: inv.phoneNo || inv.customerPhone || '',
+              email: inv.customerEmail || '',
+              gstin: inv.customerGSTIN || inv.gstin || '',
+              placeOfSupply: inv.stateOfSupply || '',
+              billingAddress: inv.customerAddress || ''
+            });
+          } else {
+            map.set(key, {
+              ...existing,
+              phone: inv.phoneNo || inv.customerPhone || existing.phone || '',
+              email: inv.customerEmail || existing.email || '',
+              gstin: inv.customerGSTIN || inv.gstin || existing.gstin || '',
+              placeOfSupply: inv.stateOfSupply || existing.placeOfSupply || '',
+              billingAddress: inv.customerAddress || existing.billingAddress || ''
+            });
+          }
+        });
+        return Array.from(map.values());
+      });
+
       // Recalculate invoice number dynamically based on maximum sequence number
       const prefix = invoiceType === 'sales' ? 'INV' : 'PUR';
       const matchingNos = mergedInvoices
@@ -1221,18 +1441,20 @@ const AutomationInvoice = () => {
     );
 
     setCurrentInvoice(prev => {
-      const isCredit = prev.saleType === 'credit';
-      const paidVal = isCredit ? 0 : prev.paid;
-      const balanceVal = isCredit ? totals.total : totals.total - paidVal;
+      const paidVal = prev.paid > 0 ? Math.min(totals.total, prev.paid) : 0;
+      const balanceVal = Math.max(0, Math.round((totals.total - paidVal) * 100) / 100);
+      const pStatus = balanceVal <= 0 && totals.total > 0 ? 'paid' : (paidVal > 0 ? 'partial' : 'pending');
       return {
         ...prev,
         items: updatedItems,
         ...totals,
         paid: paidVal,
-        balance: balanceVal
+        balance: balanceVal,
+        paymentStatus: pStatus
       };
     });
 
+    setIsPaymentRecorded(false);
     // Reset new item form
     setNewItem({
       inventoryItemId: undefined,
@@ -1310,17 +1532,19 @@ const AutomationInvoice = () => {
     );
 
     setCurrentInvoice(prev => {
-      const isCredit = prev.saleType === 'credit';
-      const paidVal = isCredit ? 0 : prev.paid;
-      const balanceVal = isCredit ? totals.total : totals.total - paidVal;
+      const paidVal = prev.paid > 0 ? Math.min(totals.total, prev.paid) : 0;
+      const balanceVal = Math.max(0, Math.round((totals.total - paidVal) * 100) / 100);
+      const pStatus = balanceVal <= 0 && totals.total > 0 ? 'paid' : (paidVal > 0 ? 'partial' : 'pending');
       return {
         ...prev,
         items: updatedItems,
         ...totals,
         paid: paidVal,
-        balance: balanceVal
+        balance: balanceVal,
+        paymentStatus: pStatus
       };
     });
+    setIsPaymentRecorded(false);
   };
 
   // Update paid amount
@@ -1330,31 +1554,6 @@ const AutomationInvoice = () => {
       paid: paid,
       balance: prev.total - paid
     }));
-  };
-
-  // Handle payment method change (Cash, UPI, Card, Credit)
-  const handlePaymentMethodChange = (mode: string) => {
-    const isCredit = mode.toLowerCase() === 'credit';
-    setCurrentInvoice(prev => {
-      const defaultPaid = isCredit ? 0 : Math.min(prev.total, Math.max(0, prev.paid));
-      const defaultBalance = isCredit ? prev.total : Math.max(0, prev.total - defaultPaid);
-
-      let newDueDate = prev.dueDate;
-      if (isCredit && (!newDueDate || !newDueDate.trim())) {
-        const d = prev.invoiceDate ? new Date(prev.invoiceDate) : new Date();
-        d.setDate(d.getDate() + 15);
-        newDueDate = d.toISOString().split('T')[0];
-      }
-
-      return {
-        ...prev,
-        saleType: mode,
-        paid: defaultPaid,
-        balance: defaultBalance,
-        paymentStatus: isCredit ? 'pending' : (defaultBalance <= 0 ? 'paid' : 'pending'),
-        dueDate: newDueDate
-      };
-    });
   };
 
   // Handle file upload for purchase bill
@@ -1396,10 +1595,33 @@ const AutomationInvoice = () => {
     }
 
 
+    const isCreditSale = String(currentInvoice.saleType || currentInvoice.paymentMethod || '').toLowerCase() === 'credit';
+
+    if (statusOverride !== 'draft' && !isPaymentRecorded && !lastSavedId && !isCreditSale) {
+      toast.error("Please record payment before saving invoice.");
+      setSelectedPaymentInvoiceId(null);
+      setPaymentForm(prev => ({
+        ...prev,
+        amount: currentInvoice.balance > 0 ? currentInvoice.balance : (currentInvoice.paid > 0 ? currentInvoice.paid : currentInvoice.total),
+        paymentMethod: (currentInvoice.saleType || currentInvoice.paymentMethod || 'cash').toLowerCase()
+      }));
+      setIsRecordPaymentOpen(true);
+      return null;
+    }
+
     setIsSaving(true);
 
     try {
-      const statusValue = statusOverride || (currentInvoice.balance <= 0 ? 'paid' : 'sent');
+      const effectivePaid = isCreditSale && (Number(currentInvoice.paid) === Number(currentInvoice.total))
+        ? 0
+        : Math.min(currentInvoice.total || 0, Math.max(0, Number(currentInvoice.paid) || 0));
+      const effectiveBalance = isCreditSale && effectivePaid === 0
+        ? (currentInvoice.total || 0)
+        : Math.max(0, Math.round(((currentInvoice.total || 0) - effectivePaid) * 100) / 100);
+      const effectivePaymentStatus = isCreditSale && effectivePaid === 0
+        ? 'pending'
+        : (effectiveBalance <= 0 && (currentInvoice.total || 0) > 0 ? 'paid' : (effectivePaid > 0 ? 'partial' : 'pending'));
+      const statusValue = statusOverride || (isCreditSale && effectivePaid === 0 ? 'sent' : (effectiveBalance <= 0 && (currentInvoice.total || 0) > 0 ? 'paid' : (effectivePaid > 0 ? 'partial' : 'sent')));
       const dueReminderDate = getDueReminderDate(currentInvoice.invoiceDate, currentInvoice.dueReminderDays);
 
       const backendData = {
@@ -1434,6 +1656,8 @@ const AutomationInvoice = () => {
         eWayBillNo: currentInvoice.eWayBillNo,
         stateOfSupply: currentInvoice.stateOfSupply,
         items: currentInvoice.items.map(item => ({
+          productId: item.inventoryItemId,
+          inventoryItemId: item.inventoryItemId,
           productName: item.itemName,
           description: `${item.codeType}: ${item.hsnCode || 'N/A'} | Unit: ${item.unit}`,
           codeType: item.codeType,
@@ -1457,9 +1681,11 @@ const AutomationInvoice = () => {
         cgst: currentInvoice.totalCgst,
         igst: currentInvoice.totalIgst,
         grandTotal: currentInvoice.total,
-        amountPaid: currentInvoice.paid,
-        balanceDue: currentInvoice.balance,
-        paymentMethod: currentInvoice.saleType || 'cash',
+        amountPaid: effectivePaid,
+        balanceDue: effectiveBalance,
+        paymentMethod: currentInvoice.paymentMethod || currentInvoice.saleType || (isDraftSave ? '' : 'cash'),
+        paymentStatus: effectivePaymentStatus,
+        isCredit: isCreditSale && effectivePaid === 0,
         gstPortalJson: buildGstPortalJson({ ...currentInvoice, dueReminderDate }),
         notes: currentInvoice.notes || '',
         termsAndConditions: currentInvoice.termsAndConditions || '',
@@ -1523,6 +1749,11 @@ const AutomationInvoice = () => {
       const invoiceToSave = {
         ...currentInvoice,
         userId: user?.id,
+        paid: effectivePaid,
+        amountPaid: effectivePaid,
+        balance: effectiveBalance,
+        balanceDue: effectiveBalance,
+        paymentStatus: effectivePaymentStatus,
         status: statusValue,
         dueReminderDate,
         ocrJson: buildGstPortalJson({ ...currentInvoice, dueReminderDate }),
@@ -1595,11 +1826,14 @@ const AutomationInvoice = () => {
   // Helper to check if an invoice is a draft
   const isDraftInvoice = (inv: any) => {
     if (!inv) return false;
-    const st = String(inv.status || '').toLowerCase();
-    if (st === 'sent' || st === 'paid' || st === 'viewed' || st === 'overdue' || st === 'cancelled') {
+    const st = String(inv.status || '').toLowerCase().trim();
+    if (st === 'sent' || st === 'paid' || st === 'partial' || st === 'viewed' || st === 'overdue' || st === 'cancelled' || st === 'completed' || st === 'unpaid') {
       return false;
     }
-    return true;
+    if (Number(inv.paid || inv.amountPaid || 0) > 0) {
+      return false;
+    }
+    return st === 'draft';
   };
 
   // Re-load a draft or history invoice into the form for editing
@@ -1608,6 +1842,7 @@ const AutomationInvoice = () => {
 
     const idToUse = inv.id || inv._id || inv.invoiceNo || null;
     setLastSavedId(idToUse);
+    setIsPaymentRecorded(Boolean(inv.paid || inv.amountPaid || inv.paymentStatus === 'paid' || inv.saleType === 'credit' || inv.paymentMethod === 'credit'));
     setInvoiceType(inv.type || 'sales');
 
     const placeOfSupply = inv.stateOfSupply || 'Tamil Nadu';
@@ -1667,7 +1902,8 @@ const AutomationInvoice = () => {
       transactionType: inv.transactionType || 'B2C',
       invoiceSize: inv.invoiceSize || 'A4',
       dueReminderDays: inv.dueReminderDays || 0,
-      saleType: inv.saleType || inv.paymentMethod || 'cash',
+      saleType: inv.saleType || inv.paymentMethod || '',
+      paymentMethod: inv.paymentMethod || inv.saleType || '',
       eWayBillNo: inv.eWayBillNo || '',
       stateOfSupply: inv.stateOfSupply || 'Tamil Nadu',
       businessState: inv.businessState || 'Tamil Nadu',
@@ -1714,9 +1950,10 @@ const AutomationInvoice = () => {
   // Reset form
   const resetForm = () => {
     setLastSavedId(null);
+    setIsPaymentRecorded(false);
     setCurrentInvoice(prev => ({
       type: invoiceType,
-      saleType: 'cash',
+      saleType: '',
       partyName: '',
       phoneNo: '',
       sellerName: prev.sellerName,
@@ -1742,13 +1979,22 @@ const AutomationInvoice = () => {
       total: 0,
       paid: 0,
       balance: 0,
-      paymentMethod: 'cash',
+      paymentMethod: '',
       uploadedBill: null,
       customerEmail: '',
       customerGSTIN: '',
       notes: '',
       termsAndConditions: ''
     }));
+    setIsPaymentRecorded(false);
+    setPaymentForm({
+      amount: 0,
+      paymentDate: new Date().toISOString().split('T')[0],
+      paymentMethod: "cash",
+      notes: "",
+      referenceNumber: "",
+      depositAccount: "Cash/Bank"
+    });
     // Reset new item form
     setNewItem({
       inventoryItemId: undefined,
@@ -2175,31 +2421,94 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
     ].some(value => String(value || '').toLowerCase().includes(query));
   });
 
-  const deleteHistoryInvoice = async (invoiceId?: string, invoiceNo?: string, type?: string) => {
-    if (invoiceId) {
-      try {
-        const token = localStorage.getItem("token");
-        const isPurchase = type === 'purchase' || (invoiceNo && invoiceNo.startsWith('PUR'));
-        const endpoint = isPurchase ? `${API_BASE_URL}/purchase-invoice` : API_ENDPOINTS.INVOICE;
-        await fetch(`${endpoint}/${invoiceId}`, {
-          method: "DELETE",
-          headers: { "Authorization": `Bearer ${token}` }
-        });
-      } catch (err) {
-        console.error("Error deleting invoice from server:", err);
+  const confirmDeleteInvoice = async () => {
+    if (!invoiceToDelete) return;
+    const invoice = invoiceToDelete;
+    setIsDeletingInvoice(true);
+
+    try {
+      const token = localStorage.getItem("token");
+      const invoiceId = invoice._id || invoice.id || invoice.invoiceNo;
+      const invoiceNo = invoice.invoiceNo || invoice.invoiceNumber;
+      const isPurchase = invoice.type === 'purchase' || (invoiceNo && String(invoiceNo).startsWith('PUR'));
+      const endpoint = isPurchase ? `${API_BASE_URL}/purchase-invoice` : API_ENDPOINTS.INVOICE;
+
+      // 1. Delete on backend server
+      if (invoiceId) {
+        try {
+          const res = await fetch(`${endpoint}/${encodeURIComponent(invoiceId)}`, {
+            method: "DELETE",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": `Bearer ${token}`
+            }
+          });
+          if (!res.ok && invoiceNo && invoiceId !== invoiceNo) {
+            // Fallback retry using invoiceNo if ID returned 404
+            await fetch(`${endpoint}/${encodeURIComponent(invoiceNo)}`, {
+              method: "DELETE",
+              headers: {
+                "Content-Type": "application/json",
+                "Authorization": `Bearer ${token}`
+              }
+            });
+          }
+        } catch (serverErr) {
+          console.error("Backend delete call failed:", serverErr);
+        }
       }
+
+      // 2. Remove from localStorage savedInvoices
+      const savedList = JSON.parse(localStorage.getItem('savedInvoices') || '[]');
+      const updatedList = savedList.filter((inv: any) => {
+        const invMatchId = inv._id || inv.id;
+        const targetMatchId = invoice._id || invoice.id;
+        if (targetMatchId && invMatchId && String(invMatchId) === String(targetMatchId)) return false;
+        if (invoiceNo && (inv.invoiceNo === invoiceNo || inv.invoiceNumber === invoiceNo)) return false;
+        if (invoiceId && (inv._id === invoiceId || inv.id === invoiceId || inv.invoiceNo === invoiceId)) return false;
+        return true;
+      });
+      localStorage.setItem('savedInvoices', JSON.stringify(updatedList));
+
+      // 3. Remove from invoiceHistory state
+      setInvoiceHistory(prev => prev.filter((inv: any) => {
+        const invMatchId = inv._id || inv.id;
+        const targetMatchId = invoice._id || invoice.id;
+        if (targetMatchId && invMatchId && String(invMatchId) === String(targetMatchId)) return false;
+        if (invoiceNo && (inv.invoiceNo === invoiceNo || inv.invoiceNumber === invoiceNo)) return false;
+        if (invoiceId && (inv._id === invoiceId || inv.id === invoiceId || inv.invoiceNo === invoiceId)) return false;
+        return true;
+      }));
+
+      // 4. Reset current editor state if the deleted invoice was currently loaded
+      if (lastSavedId && (lastSavedId === invoiceId || lastSavedId === invoice._id || lastSavedId === invoice.id)) {
+        setLastSavedId('');
+      }
+
+      // 5. Refresh inventory items and trigger storage event to notify Dashboard and other tabs
+      refreshInventory();
+      window.dispatchEvent(new Event('storage'));
+
+      toast.success(`Invoice ${invoiceNo || ''} deleted successfully. Dashboard and Bookkeeping updated.`);
+      setInvoiceToDelete(null);
+    } catch (err: any) {
+      console.error("Error deleting invoice:", err);
+      toast.error(err.message || "Failed to delete invoice");
+    } finally {
+      setIsDeletingInvoice(false);
     }
-    const savedList = JSON.parse(localStorage.getItem('savedInvoices') || '[]');
-    const updatedList = savedList.filter((invoice: InvoiceData & { id?: string }) => {
-      if (invoiceId) return invoice.id !== invoiceId;
-      return invoice.invoiceNo !== invoiceNo;
-    });
-    localStorage.setItem('savedInvoices', JSON.stringify(updatedList));
-    setInvoiceHistory(prev => prev.filter(inv => {
-      if (invoiceId) return (inv as any).id !== invoiceId && (inv as any)._id !== invoiceId;
-      return inv.invoiceNo !== invoiceNo;
-    }));
-    toast.success("Invoice deleted from history and server");
+  };
+
+  const deleteHistoryInvoice = (invoiceId?: string, invoiceNo?: string, type?: string) => {
+    const found = invoiceHistory.find((inv: any) =>
+      (invoiceId && (inv._id === invoiceId || inv.id === invoiceId)) ||
+      (invoiceNo && (inv.invoiceNo === invoiceNo || inv.invoiceNumber === invoiceNo))
+    );
+    if (found) {
+      setInvoiceToDelete(found);
+    } else {
+      setInvoiceToDelete({ _id: invoiceId, id: invoiceId, invoiceNo, type });
+    }
   };
 
   // Handle back to dashboard
@@ -2315,33 +2624,7 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
             <div className="lg:col-span-2 space-y-6 no-print">
               {/* Document Options */}
               <Card className="liquid-panel overflow-hidden rounded-[36px] border-white/55 p-5 space-y-4">
-                <div>
-                  <Label className="text-slate-900 mb-2.5 block font-bold text-sm">Payment Method</Label>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    {[
-                      { type: 'cash', label: 'Cash', icon: Banknote, activeClass: 'bg-emerald-600 text-white border-emerald-600' },
-                      { type: 'upi', label: 'UPI', icon: Smartphone, activeClass: 'bg-violet-600 text-white border-violet-600' },
-                      { type: 'card', label: 'Card', icon: CreditCard, activeClass: 'bg-blue-600 text-white border-blue-600' },
-                      { type: 'credit', label: 'Credit', icon: Wallet, activeClass: 'bg-amber-600 text-white border-amber-600' }
-                    ].map((mode) => (
-                      <button
-                        key={mode.type}
-                        type="button"
-                        onClick={() => handlePaymentMethodChange(mode.type)}
-                        className={`py-2.5 px-3 rounded-[14px] font-bold text-xs transition-all flex items-center justify-center gap-2 border shadow-sm ${
-                          (currentInvoice.saleType || 'cash').toLowerCase() === mode.type.toLowerCase()
-                            ? mode.activeClass
-                            : 'bg-white/80 border-slate-200 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        <mode.icon className="h-4 w-4 shrink-0" />
-                        <span>{mode.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-3 pt-2">
+                <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-3">
                   <div className="space-y-2">
                     <Label className="text-slate-800 text-sm font-semibold">Print Size</Label>
                     <Select value={currentInvoice.invoiceSize} onValueChange={(val: 'A4' | 'QUARTER_A4' | 'A6') => setCurrentInvoice(prev => ({ ...prev, invoiceSize: val }))}>
@@ -2441,11 +2724,11 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                           <SelectItem value="INR">INR ₹</SelectItem>
                         </SelectContent>
                       </Select>
-                      <Input
-                        type="number"
+                      <ZeroClearInput
                         value={currentInvoice.exchangeRate}
-                        onChange={(e) => setCurrentInvoice(prev => ({ ...prev, exchangeRate: parseFloat(e.target.value) || 1 }))}
+                        onChangeValue={(_, num) => setCurrentInvoice(prev => ({ ...prev, exchangeRate: num || 1 }))}
                         placeholder="Ex. Rate"
+                        defaultZeroValue="1"
                         disabled={currentInvoice.currency === 'INR'}
                         className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-350 disabled:opacity-50"
                       />
@@ -2593,12 +2876,25 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                   {invoiceType === 'sales' ? 'Customer Details' : 'Customer Details (Purchase Invoice)'}
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  <div className="space-y-2 relative">
+                  <div className="space-y-2 relative" ref={customerDropdownRef}>
                     <div className="flex justify-between items-center">
                       <Label className="text-slate-800 text-sm font-semibold">Customer Name *</Label>
                       <button
                         type="button"
-                        onClick={() => setIsAddCustomerOpen(true)}
+                        onClick={() => {
+                          setIsCustomerDropdownOpen(false);
+                          setNewCustomerForm({
+                            name: currentInvoice.partyName || "",
+                            phone: currentInvoice.phoneNo || "",
+                            email: currentInvoice.customerEmail || "",
+                            gstin: currentInvoice.customerGSTIN || "",
+                            billingAddress: currentInvoice.customerAddress || "",
+                            shippingAddress: "",
+                            placeOfSupply: currentInvoice.stateOfSupply || "",
+                            paymentTerms: "Due on Receipt"
+                          });
+                          setIsAddCustomerOpen(true);
+                        }}
                         className="text-xs text-indigo-700 hover:text-indigo-900 font-bold hover:underline"
                       >
                         + Add Customer
@@ -2622,25 +2918,40 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                         />
                         {isCustomerDropdownOpen && (
                           <div className="absolute z-30 left-0 right-0 mt-1 max-h-60 overflow-y-auto bg-white border border-slate-200 rounded-[14px] shadow-lg p-2 space-y-1">
-                            {customersList.filter(cust =>
-                              cust.name.toLowerCase().includes(customerSearchTerm.toLowerCase()) ||
-                              cust.phone.includes(customerSearchTerm)
-                            ).length > 0 ? (
-                              customersList.filter(cust =>
-                                cust.name.toLowerCase().includes(customerSearchTerm.toLowerCase()) ||
-                                cust.phone.includes(customerSearchTerm)
-                              ).map((cust) => (
+                            {(() => {
+                              const term = (customerSearchTerm || '').toLowerCase().trim();
+                              const filtered = customersList.filter(cust => {
+                                if (!term) return true;
+                                return (
+                                  cust.name?.toLowerCase().includes(term) ||
+                                  (cust.phone && String(cust.phone).toLowerCase().includes(term)) ||
+                                  (cust.email && String(cust.email).toLowerCase().includes(term)) ||
+                                  (cust.gstin && String(cust.gstin).toLowerCase().includes(term))
+                                );
+                              });
+
+                              if (filtered.length === 0) {
+                                return (
+                                  <div className="p-3 text-center text-slate-500 text-xs">
+                                    No customers found. Click "+ Add Customer" to create one.
+                                  </div>
+                                );
+                              }
+
+                              return filtered.map((cust) => (
                                 <div
-                                  key={cust._id}
+                                  key={cust._id || cust.name}
                                   onClick={() => {
+                                    const isB2B = Boolean(cust.gstin && cust.gstin.trim());
                                     setCurrentInvoice(prev => ({
                                       ...prev,
                                       partyName: cust.name,
                                       phoneNo: cust.phone || "",
                                       customerEmail: cust.email || "",
-                                      customerGSTIN: cust.gstin || "",
-                                      stateOfSupply: cust.placeOfSupply || "",
-                                      customerAddress: cust.billingAddress || ""
+                                      customerGSTIN: (cust.gstin || "").toUpperCase(),
+                                      stateOfSupply: cust.placeOfSupply || prev.stateOfSupply,
+                                      customerAddress: cust.billingAddress || cust.customerAddress || cust.address || "",
+                                      transactionType: isB2B ? 'B2B' : 'B2C'
                                     }));
                                     setIsCustomerDropdownOpen(false);
                                   }}
@@ -2655,12 +2966,8 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                                     {cust.gstin && <p className="text-[10px] font-bold text-indigo-700">GST: {cust.gstin}</p>}
                                   </div>
                                 </div>
-                              ))
-                            ) : (
-                              <div className="p-3 text-center text-slate-500 text-xs">
-                                No customers found. Click "+ Add Customer" to create one.
-                              </div>
-                            )}
+                              ));
+                            })()}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -2973,11 +3280,9 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                           <span className="text-emerald-700 text-xs">(max: {selectedInventoryMaxQty})</span>
                         )}
                       </Label>
-                      <Input
-                        type="number"
+                      <ZeroClearInput
                         value={newItem.quantity}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
+                        onChangeValue={(_, val) => {
                           if (selectedInventoryMaxQty !== null && val > selectedInventoryMaxQty) {
                             toast.error(`Max available: ${selectedInventoryMaxQty}`);
                             setNewItem(prev => ({ ...prev, quantity: selectedInventoryMaxQty }));
@@ -2985,8 +3290,10 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                             setNewItem(prev => ({ ...prev, quantity: val }));
                           }
                         }}
-                        min="1"
+                        allowDecimals={false}
+                        defaultZeroValue="0"
                         className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-300"
+                        placeholder="0"
                       />
                     </div>
 
@@ -3006,54 +3313,26 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
 
                     <div className="space-y-2">
                       <Label className="text-slate-800 text-sm font-semibold">Price *</Label>
-                      <Input
-                        type="number"
-                        value={newItem.pricePerUnit ?? ''}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setNewItem(prev => ({ ...prev, pricePerUnit: val }));
-                        }}
-                        onFocus={() => {
-                          if (parseFloat(String(newItem.pricePerUnit)) === 0) {
-                            setNewItem(prev => ({ ...prev, pricePerUnit: '' }));
-                          }
-                        }}
-                        onBlur={() => {
-                          if (newItem.pricePerUnit === '' || newItem.pricePerUnit === undefined) {
-                            setNewItem(prev => ({ ...prev, pricePerUnit: 0 }));
-                          } else {
-                            setNewItem(prev => ({ ...prev, pricePerUnit: parseFloat(String(newItem.pricePerUnit)) || 0 }));
-                          }
-                        }}
-                        min="0"
+                      <ZeroClearInput
+                        value={newItem.pricePerUnit}
+                        onChangeValue={(_, num) => setNewItem(prev => ({ ...prev, pricePerUnit: num }))}
+                        allowDecimals={true}
+                        defaultZeroValue="0"
                         className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-300"
+                        placeholder="0.00"
                       />
                     </div>
 
                     <div className="space-y-2">
                       <Label className="text-slate-800 text-sm font-semibold">Disc %</Label>
-                      <Input
-                        type="number"
-                        value={newItem.discountPercent ?? ''}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setNewItem(prev => ({ ...prev, discountPercent: val }));
-                        }}
-                        onFocus={() => {
-                          if (parseFloat(String(newItem.discountPercent)) === 0) {
-                            setNewItem(prev => ({ ...prev, discountPercent: '' }));
-                          }
-                        }}
-                        onBlur={() => {
-                          if (newItem.discountPercent === '' || newItem.discountPercent === undefined) {
-                            setNewItem(prev => ({ ...prev, discountPercent: 0 }));
-                          } else {
-                            setNewItem(prev => ({ ...prev, discountPercent: parseFloat(String(newItem.discountPercent)) || 0 }));
-                          }
-                        }}
-                        min="0"
-                        max="100"
+                      <ZeroClearInput
+                        value={newItem.discountPercent}
+                        onChangeValue={(_, num) => setNewItem(prev => ({ ...prev, discountPercent: num }))}
+                        allowDecimals={true}
+                        max={100}
+                        defaultZeroValue="0"
                         className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-300"
+                        placeholder="0"
                       />
                     </div>
 
@@ -3229,18 +3508,19 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                     <Label className="text-slate-800 text-sm font-semibold">Shipping Charges</Label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">₹</span>
-                      <Input
-                        type="number"
+                      <ZeroClearInput
                         value={currentInvoice.shippingCharges || 0}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
+                        onChangeValue={(_, val) => {
                           setCurrentInvoice(prev => {
                             const next = { ...prev, shippingCharges: val };
                             const computed = calculateInvoiceTotals(next.items, val, next.packagingCharges, next.freightCharges, next.adjustment);
                             return { ...next, ...computed, balance: computed.total - next.paid };
                           });
                         }}
+                        allowDecimals={true}
+                        defaultZeroValue="0"
                         className="pl-8 rounded-xl border-slate-200 text-slate-900 focus:border-slate-350"
+                        placeholder="0.00"
                       />
                     </div>
                   </div>
@@ -3248,18 +3528,19 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                     <Label className="text-slate-800 text-sm font-semibold">Packaging Charges</Label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">₹</span>
-                      <Input
-                        type="number"
+                      <ZeroClearInput
                         value={currentInvoice.packagingCharges || 0}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
+                        onChangeValue={(_, val) => {
                           setCurrentInvoice(prev => {
                             const next = { ...prev, packagingCharges: val };
                             const computed = calculateInvoiceTotals(next.items, next.shippingCharges, val, next.freightCharges, next.adjustment);
                             return { ...next, ...computed, balance: computed.total - next.paid };
                           });
                         }}
+                        allowDecimals={true}
+                        defaultZeroValue="0"
                         className="pl-8 rounded-xl border-slate-200 text-slate-900 focus:border-slate-350"
+                        placeholder="0.00"
                       />
                     </div>
                   </div>
@@ -3267,18 +3548,19 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                     <Label className="text-slate-800 text-sm font-semibold">Freight/Other Charges</Label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">₹</span>
-                      <Input
-                        type="number"
+                      <ZeroClearInput
                         value={currentInvoice.freightCharges || 0}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
+                        onChangeValue={(_, val) => {
                           setCurrentInvoice(prev => {
                             const next = { ...prev, freightCharges: val };
                             const computed = calculateInvoiceTotals(next.items, next.shippingCharges, next.packagingCharges, val, next.adjustment);
                             return { ...next, ...computed, balance: computed.total - next.paid };
                           });
                         }}
+                        allowDecimals={true}
+                        defaultZeroValue="0"
                         className="pl-8 rounded-xl border-slate-200 text-slate-900 focus:border-slate-350"
+                        placeholder="0.00"
                       />
                     </div>
                   </div>
@@ -3286,18 +3568,19 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                     <Label className="text-slate-800 text-sm font-semibold">Adjustment</Label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">₹</span>
-                      <Input
-                        type="number"
+                      <ZeroClearInput
                         value={currentInvoice.adjustment || 0}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
+                        onChangeValue={(_, val) => {
                           setCurrentInvoice(prev => {
                             const next = { ...prev, adjustment: val };
                             const computed = calculateInvoiceTotals(next.items, next.shippingCharges, next.packagingCharges, next.freightCharges, val);
                             return { ...next, ...computed, balance: computed.total - next.paid };
                           });
                         }}
+                        allowDecimals={true}
+                        defaultZeroValue="0"
                         className="pl-8 rounded-xl border-slate-200 text-slate-900 focus:border-slate-350"
+                        placeholder="0.00"
                       />
                     </div>
                   </div>
@@ -3420,8 +3703,6 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                     </span>
                   </div>
 
-
-
                   <div className="flex justify-between items-center py-2 border-t border-slate-200">
                     <span className="text-slate-600 font-semibold">Balance</span>
                     <span className={`text-xl font-bold ${currentInvoice.balance > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
@@ -3442,33 +3723,49 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                   )}
                 </div>
 
-                {lastSavedId && (
-                  <div className="mt-4 pt-4 border-t border-slate-200 space-y-2">
-                    {currentInvoice.paid > 0 && (
-                      <div className="flex justify-between items-center text-sm mb-3">
-                        <span className="text-slate-600 font-semibold">Amount Paid</span>
-                        <span className="font-semibold text-emerald-600">₹{currentInvoice.paid.toFixed(2)}</span>
-                      </div>
-                    )}
-                    {currentInvoice.balance > 0 && (
-                      <Button
-                        onClick={() => {
-                          setSelectedPaymentInvoiceId(lastSavedId);
-                          setPaymentForm(prev => ({ ...prev, amount: currentInvoice.balance }));
-                          setIsRecordPaymentOpen(true);
-                        }}
-                        className="w-full bg-slate-950 text-white hover:bg-slate-800 rounded-xl py-6 font-bold"
-                      >
-                        <CreditCard className="h-5 w-5 mr-2" />
-                        Record Payment
-                      </Button>
-                    )}
-                    <Button onClick={printInvoice} variant="outline" className="w-full bg-white/60 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl py-6 font-bold">
-                      <Printer className="h-5 w-5 mr-2" />
-                      Print Invoice
-                    </Button>
-                  </div>
-                )}
+                <div className="mt-4 pt-4 border-t border-slate-200 space-y-2">
+                  {currentInvoice.paid > 0 && (
+                    <div className="flex justify-between items-center text-sm mb-2">
+                      <span className="text-slate-600 font-semibold">Amount Paid</span>
+                      <span className="font-semibold text-emerald-600">₹{currentInvoice.paid.toFixed(2)}</span>
+                    </div>
+                  )}
+                  {(currentInvoice.paymentMethod || currentInvoice.saleType) && (
+                    <div className="flex justify-between items-center text-xs text-slate-600 mb-2">
+                      <span>Payment Method</span>
+                      <span className="font-semibold uppercase tracking-wider text-slate-900">
+                        {String(currentInvoice.paymentMethod || currentInvoice.saleType).replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                  )}
+                  <Button
+                    onClick={() => {
+                      if (currentInvoice.items.length === 0) {
+                        toast.error("Please add at least one item before recording payment.");
+                        return;
+                      }
+                      setSelectedPaymentInvoiceId(null);
+                      setPaymentForm(prev => ({
+                        ...prev,
+                        amount: currentInvoice.paid > 0 ? currentInvoice.paid : currentInvoice.total,
+                        paymentMethod: (currentInvoice.saleType || currentInvoice.paymentMethod || 'cash').toLowerCase()
+                      }));
+                      setIsRecordPaymentOpen(true);
+                    }}
+                    className={`w-full text-white rounded-xl py-6 font-bold shadow-sm transition-all ${
+                      isPaymentRecorded
+                        ? "bg-emerald-600 hover:bg-emerald-700"
+                        : "bg-slate-950 hover:bg-slate-800"
+                    }`}
+                  >
+                    <CreditCard className="h-5 w-5 mr-2" />
+                    {isPaymentRecorded ? "Edit / Update Payment" : "Record Payment"}
+                  </Button>
+                  <Button onClick={printInvoice} variant="outline" className="w-full bg-white/60 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl py-6 font-bold">
+                    <Printer className="h-5 w-5 mr-2" />
+                    Print Invoice
+                  </Button>
+                </div>
 
                 {/* Template Selection */}
                 <div className="mt-4 pt-4 border-t border-slate-200 space-y-1.5">
@@ -3514,14 +3811,39 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                       Save Draft
                     </Button>
                     <Button
-                      onClick={() => saveInvoice('sent')}
-                      disabled={isSaving || currentInvoice.items.length === 0}
-                      className="h-12 rounded-xl bg-slate-950 font-semibold text-white transition-all duration-300 hover:bg-slate-800"
+                      onClick={() => {
+                        const isCreditSale = String(currentInvoice.saleType || currentInvoice.paymentMethod || '').toLowerCase() === 'credit';
+                        if (!isPaymentRecorded && !lastSavedId && !isCreditSale) {
+                          toast.error("Please record payment before saving invoice.");
+                          setSelectedPaymentInvoiceId(null);
+                          setPaymentForm(prev => ({
+                            ...prev,
+                            amount: currentInvoice.total,
+                            paymentMethod: (currentInvoice.saleType || currentInvoice.paymentMethod || 'cash').toLowerCase()
+                          }));
+                          setIsRecordPaymentOpen(true);
+                          return;
+                        }
+                        saveInvoice('sent');
+                      }}
+                      disabled={isSaving || currentInvoice.items.length === 0 || (!isPaymentRecorded && !lastSavedId && String(currentInvoice.saleType || currentInvoice.paymentMethod || '').toLowerCase() !== 'credit')}
+                      className={`h-12 rounded-xl font-semibold transition-all duration-300 ${
+                        !isPaymentRecorded && !lastSavedId && String(currentInvoice.saleType || currentInvoice.paymentMethod || '').toLowerCase() !== 'credit'
+                          ? "bg-slate-200 text-slate-400 cursor-not-allowed hover:bg-slate-200"
+                          : "bg-slate-950 text-white hover:bg-slate-800"
+                      }`}
                     >
                       {isSaving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Save className="h-4 w-4 mr-2" />}
                       Save Invoice
                     </Button>
                   </div>
+
+                  {!isPaymentRecorded && !lastSavedId && currentInvoice.items.length > 0 && String(currentInvoice.saleType || currentInvoice.paymentMethod || '').toLowerCase() !== 'credit' && (
+                    <div className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
+                      <CreditCard className="h-3.5 w-3.5 text-amber-600" />
+                      <span>Record payment above (Cash, UPI, Credit, etc.) to enable Save Invoice</span>
+                    </div>
+                  )}
 
 
 
@@ -3888,9 +4210,18 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                             <Button
                               size="sm"
                               onClick={() => {
-                                const id = (invoice as any).id || (invoice as any)._id;
+                                const id = (invoice as any).id || (invoice as any)._id || invoice.invoiceNo;
                                 setSelectedPaymentInvoiceId(id);
-                                setPaymentForm(prev => ({ ...prev, amount: invoice.balance }));
+                                setPaymentForm(prev => ({
+                                  ...prev,
+                                  amount: invoice.balance,
+                                  paymentMethod: (
+                                    (invoice.saleType || invoice.paymentMethod) &&
+                                    String(invoice.saleType || invoice.paymentMethod).toLowerCase() !== 'credit'
+                                      ? String(invoice.saleType || invoice.paymentMethod).toLowerCase()
+                                      : 'cash'
+                                  )
+                                }));
                                 setIsRecordPaymentOpen(true);
                               }}
                               className="rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5"
@@ -3958,7 +4289,7 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => deleteHistoryInvoice((invoice as InvoiceData & { id?: string }).id, invoice.invoiceNo, invoice.type)}
+                            onClick={() => setInvoiceToDelete(invoice)}
                             className="rounded-full border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
                           >
                             <Trash2 className="mr-1.5 h-4 w-4" />
@@ -4002,74 +4333,44 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                 <Input
                   value={newCustomerForm.name}
                   onChange={(e) => setNewCustomerForm(prev => ({ ...prev, name: e.target.value }))}
-                  placeholder="e.g. Acme Corp"
+                  placeholder="Search or enter name"
                   className="rounded-xl border-slate-200 text-slate-900"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label className="text-slate-800 text-sm font-semibold">Email</Label>
-                  <Input
-                    value={newCustomerForm.email}
-                    onChange={(e) => setNewCustomerForm(prev => ({ ...prev, email: e.target.value }))}
-                    placeholder="customer@example.com"
-                    className="rounded-xl border-slate-200 text-slate-900"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-slate-800 text-sm font-semibold">Phone</Label>
-                  <Input
-                    value={newCustomerForm.phone}
-                    onChange={(e) => setNewCustomerForm(prev => ({ ...prev, phone: e.target.value }))}
-                    placeholder="e.g. 9876543210"
-                    className="rounded-xl border-slate-200 text-slate-900"
-                  />
-                </div>
+              <div className="space-y-1.5">
+                <Label className="text-slate-800 text-sm font-semibold">Phone No.</Label>
+                <Input
+                  value={newCustomerForm.phone}
+                  onChange={(e) => setNewCustomerForm(prev => ({ ...prev, phone: e.target.value }))}
+                  placeholder="Phone number"
+                  className="rounded-xl border-slate-200 text-slate-900"
+                />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-slate-800 text-sm font-semibold">GSTIN</Label>
+                <Label className="text-slate-800 text-sm font-semibold">Customer Email</Label>
+                <Input
+                  value={newCustomerForm.email}
+                  onChange={(e) => setNewCustomerForm(prev => ({ ...prev, email: e.target.value }))}
+                  placeholder="customer@example.com"
+                  className="rounded-xl border-slate-200 text-slate-900"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-slate-800 text-sm font-semibold">Customer GSTIN</Label>
                 <Input
                   value={newCustomerForm.gstin}
                   onChange={(e) => setNewCustomerForm(prev => ({ ...prev, gstin: e.target.value.toUpperCase() }))}
-                  placeholder="22AAAAA1111A1Z1"
-                  className="rounded-xl border-slate-200 text-slate-900"
+                  placeholder="Enter GSTIN"
+                  className="rounded-xl border-slate-200 text-slate-900 uppercase"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label className="text-slate-800 text-sm font-semibold">Place of Supply</Label>
-                  <Select
-                    value={newCustomerForm.placeOfSupply}
-                    onValueChange={(val) => setNewCustomerForm(prev => ({ ...prev, placeOfSupply: val }))}
-                  >
-                    <SelectTrigger className="rounded-xl border-slate-200 text-left text-slate-900">
-                      <SelectValue placeholder="Select Supply State" />
-                    </SelectTrigger>
-                    <SelectContent className="bg-white text-slate-900 border-slate-200 max-h-48 overflow-y-auto">
-                      {INDIAN_STATES.map(st => (
-                        <SelectItem key={st} value={st}>{st}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-slate-800 text-sm font-semibold">Payment Terms</Label>
-                  <Input
-                    value={newCustomerForm.paymentTerms}
-                    onChange={(e) => setNewCustomerForm(prev => ({ ...prev, paymentTerms: e.target.value }))}
-                    placeholder="Due on Receipt"
-                    className="rounded-xl border-slate-200 text-slate-900"
-                  />
-                </div>
-              </div>
               <div className="space-y-1.5">
-                <Label className="text-slate-800 text-sm font-semibold">Billing Address</Label>
-                <textarea
+                <Label className="text-slate-800 text-sm font-semibold">Customer Address</Label>
+                <Input
                   value={newCustomerForm.billingAddress}
                   onChange={(e) => setNewCustomerForm(prev => ({ ...prev, billingAddress: e.target.value }))}
-                  placeholder="Enter full address"
-                  className="w-full p-2.5 text-sm rounded-xl border border-slate-200 text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                  rows={2}
+                  placeholder="Billing Address"
+                  className="rounded-xl border-slate-200 text-slate-900"
                 />
               </div>
             </div>
@@ -4092,14 +4393,23 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
             </div>
             <div className="mt-4 space-y-4">
               <div className="space-y-1.5">
-                <Label className="text-slate-800 text-sm font-semibold">Payment Amount *</Label>
+                <div className="flex justify-between items-center">
+                  <Label className="text-slate-800 text-sm font-semibold">Payment Amount *</Label>
+                  {paymentForm.paymentMethod === 'credit' && (
+                    <span className="text-[11px] font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
+                      Credit Sale (Unpaid: ₹0 Paid)
+                    </span>
+                  )}
+                </div>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">₹</span>
-                  <Input
-                    type="number"
+                  <ZeroClearInput
                     value={paymentForm.amount}
-                    onChange={(e) => setPaymentForm(prev => ({ ...prev, amount: parseFloat(e.target.value) || 0 }))}
+                    onChangeValue={(_, num) => setPaymentForm(prev => ({ ...prev, amount: num }))}
+                    allowDecimals={true}
+                    defaultZeroValue="0"
                     className="pl-8 rounded-xl border-slate-200 font-bold text-slate-900"
+                    placeholder="0.00"
                   />
                 </div>
               </div>
@@ -4117,7 +4427,14 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                   <Label className="text-slate-800 text-sm font-semibold">Method</Label>
                   <Select
                     value={paymentForm.paymentMethod}
-                    onValueChange={(val) => setPaymentForm(prev => ({ ...prev, paymentMethod: val }))}
+                    onValueChange={(val) => {
+                      const isCred = val === 'credit';
+                      setPaymentForm(prev => ({
+                        ...prev,
+                        paymentMethod: val,
+                        amount: isCred ? 0 : (prev.amount === 0 ? (selectedPaymentInvoiceId ? (invoiceHistory.find(i => String(i.id || i._id) === String(selectedPaymentInvoiceId))?.balance || 0) : currentInvoice.total) : prev.amount)
+                      }));
+                    }}
                   >
                     <SelectTrigger className="rounded-xl border-slate-200 text-slate-900">
                       <SelectValue />
@@ -4126,7 +4443,7 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                       <SelectItem value="cash">Cash</SelectItem>
                       <SelectItem value="upi">UPI</SelectItem>
                       <SelectItem value="card">Card</SelectItem>
-                      <SelectItem value="credit">Credit</SelectItem>
+                      <SelectItem value="credit">Credit (Unpaid)</SelectItem>
                       <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
                       <SelectItem value="credit_card">Credit Card</SelectItem>
                       <SelectItem value="cheque">Cheque</SelectItem>
@@ -4171,6 +4488,81 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
           </div>
         </div>
       )}
+
+      {/* Delete Invoice Confirmation Modal */}
+      <AlertDialog open={!!invoiceToDelete} onOpenChange={(open) => { if (!open) setInvoiceToDelete(null); }}>
+        <AlertDialogContent className="liquid-panel rounded-[28px] border-white/60 p-6 max-w-lg bg-white/95 backdrop-blur-xl shadow-2xl">
+          <AlertDialogHeader>
+            <div className="flex items-center gap-3 text-rose-600 mb-1">
+              <div className="p-2.5 rounded-full bg-rose-100 text-rose-600">
+                <Trash2 className="h-6 w-6" />
+              </div>
+              <AlertDialogTitle className="text-xl font-bold text-slate-900">
+                Delete Invoice {invoiceToDelete?.invoiceNo || invoiceToDelete?.invoiceNumber}?
+              </AlertDialogTitle>
+            </div>
+            <AlertDialogDescription className="text-slate-600 space-y-3 pt-2">
+              <p className="text-sm font-medium">
+                Are you sure you want to delete this invoice? The following updates will be applied:
+              </p>
+
+              {invoiceToDelete && (
+                <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-2 text-xs">
+                  <div className="flex justify-between items-center text-slate-700">
+                    <span className="font-semibold">Customer / Party:</span>
+                    <span className="font-bold text-slate-900">{invoiceToDelete.partyName || invoiceToDelete.customerName || 'Cash Customer'}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-slate-700">
+                    <span className="font-semibold">Total Amount:</span>
+                    <span className="font-bold text-slate-900">₹{Number(invoiceToDelete.total || invoiceToDelete.grandTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-emerald-700">
+                    <span className="font-semibold">Paid Amount (Bookkeeping Income):</span>
+                    <span className="font-bold">₹{Number(invoiceToDelete.paid !== undefined ? invoiceToDelete.paid : (invoiceToDelete.amountPaid || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-rose-700">
+                    <span className="font-semibold">Outstanding Due (Dashboard Receivables):</span>
+                    <span className="font-bold">₹{Number(invoiceToDelete.balance !== undefined ? invoiceToDelete.balance : (invoiceToDelete.balanceDue || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                  </div>
+                </div>
+              )}
+
+              <ul className="text-xs space-y-1.5 list-disc pl-4 text-slate-600">
+                <li>Permanently removes this invoice from history and database records.</li>
+                <li>Deducts linked <strong>Sales Income (₹{Number(invoiceToDelete?.paid !== undefined ? invoiceToDelete?.paid : (invoiceToDelete?.amountPaid || 0)).toFixed(2)})</strong> from Bookkeeping.</li>
+                <li>Recalculates and updates <strong>Total Receivables & Revenue</strong> on Dashboard.</li>
+                <li className="text-rose-600 font-semibold">This action cannot be undone. Do you wish to proceed?</li>
+              </ul>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="mt-4 gap-2 sm:gap-2">
+            <AlertDialogCancel
+              disabled={isDeletingInvoice}
+              onClick={() => setInvoiceToDelete(null)}
+              className="rounded-full border-slate-300 text-slate-700 hover:bg-slate-100 font-semibold"
+            >
+              Cancel
+            </AlertDialogCancel>
+            <Button
+              disabled={isDeletingInvoice}
+              onClick={confirmDeleteInvoice}
+              className="rounded-full bg-rose-600 hover:bg-rose-700 text-white font-bold flex items-center gap-2 shadow-md shadow-rose-600/20"
+            >
+              {isDeletingInvoice ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Deleting...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="h-4 w-4" />
+                  Yes, Delete Invoice
+                </>
+              )}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };

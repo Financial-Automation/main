@@ -1,0 +1,72 @@
+name: Feature Branch Fast CI
+
+on:
+  push:
+    branches-ignore:
+      - main
+
+concurrency:
+  group: feature-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend-fast:
+    name: Frontend Typecheck & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Frontend Dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: TypeScript Typecheck
+        run: npx tsc --noEmit
+
+      - name: Build Frontend
+        env:
+          NODE_OPTIONS: "--max-old-space-size=2048"
+        run: |
+          npm run build
+          test -f dist/index.html
+
+  backend-fast:
+    name: Backend Syntax & Fast Unit Tests
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+      NODE_ENV: "test"
+      JWT_SECRET: "ci-test-jwt-secret-do-not-use-in-production-123456"
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install Backend Dependencies
+        run: |
+          cd backend
+          npm ci --no-audit --no-fund
+
+      - name: Verify Backend Entrypoint Syntax
+        run: node --check backend/server.js
+
+      - name: Run Fast Accounting & Security Unit Checks
+        run: |
+          cd backend
+          node --test test/invoiceCalculator.test.js test/invoiceIncrementalPayment.test.js test/financialAssistant.test.js
+          cd ..
+          node --test tests/auth_middleware.test.js tests/cashflow_payroll.test.js

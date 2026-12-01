@@ -24,7 +24,7 @@ const purchaseInvoiceSchema = new mongoose.Schema({
     gstin: { type: String, default: "" },
     billNo: { type: String, default: "" },
     billDate: { type: String, default: "" },
-    paymentMethod: { type: String, enum: ["Cash", "Credit", "G Pay", "Net Banking"], default: "Cash" },
+    paymentMethod: { type: String, default: "Cash" },
     invoiceSize: { type: String, enum: ["A4", "A5"], default: "A4" },
     invoiceFormat: { type: String, enum: ["Supermarket", "Hotel", "Stationery Shop"], default: "Supermarket" },
     stateOfSupply: { type: String, default: "Tamil Nadu" },
@@ -80,27 +80,21 @@ const enrichInvoiceWithBankDetails = async (invoice) => {
     if (!invoice) return invoice;
     const invObj = typeof invoice.toObject === "function" ? invoice.toObject() : { ...invoice };
     
-    // Check if bank details are missing
-    if (!invObj.bankName || !invObj.accountNumber || !invObj.ifscCode) {
+    // Only enrich with user profile bank details if present in user profile
+    if (!invObj.bankName && !invObj.accountNumber && !invObj.ifscCode) {
         try {
             const user = invObj.userId ? await User.findById(invObj.userId) : null;
             if (user) {
-                invObj.bankName = invObj.bankName || user.bankName || "ABC Bank";
-                invObj.accountType = invObj.accountType || user.accountType || "Current";
-                invObj.accountNumber = invObj.accountNumber || user.accountNumber || "123456789012";
-                invObj.ifscCode = invObj.ifscCode || user.ifscCode || "ABCD0001234";
-                invObj.authorisedSignature = invObj.authorisedSignature || user.authorisedSignature || "Store Manager";
+                if (user.bankName) invObj.bankName = user.bankName;
+                if (user.accountType) invObj.accountType = user.accountType;
+                if (user.accountNumber) invObj.accountNumber = user.accountNumber;
+                if (user.ifscCode) invObj.ifscCode = user.ifscCode;
+                if (user.authorisedSignature) invObj.authorisedSignature = user.authorisedSignature;
             }
         } catch (e) {
             console.error("Error enriching bank details:", e);
         }
     }
-    
-    // Ensure default bank info if still blank
-    if (!invObj.bankName) invObj.bankName = "ABC Bank";
-    if (!invObj.accountType) invObj.accountType = "Current";
-    if (!invObj.accountNumber) invObj.accountNumber = "123456789012";
-    if (!invObj.ifscCode) invObj.ifscCode = "ABCD0001234";
     
     return invObj;
 };
@@ -222,14 +216,14 @@ router.post("/create", verifyToken, async (req, res) => {
         }
         const invoiceData = req.body;
         
-        // Auto-fetch default bank details if missing
+        // Auto-fetch default bank details if configured in user profile
         const user = await User.findById(req.user.id);
         if (user) {
-            if (!invoiceData.bankName) invoiceData.bankName = user.bankName || "ABC Bank";
-            if (!invoiceData.accountType) invoiceData.accountType = user.accountType || "Current";
-            if (!invoiceData.accountNumber) invoiceData.accountNumber = user.accountNumber || "123456789012";
-            if (!invoiceData.ifscCode) invoiceData.ifscCode = user.ifscCode || "ABCD0001234";
-            if (!invoiceData.authorisedSignature) invoiceData.authorisedSignature = user.authorisedSignature || "Store Manager";
+            if (!invoiceData.bankName && user.bankName) invoiceData.bankName = user.bankName;
+            if (!invoiceData.accountType && user.accountType) invoiceData.accountType = user.accountType;
+            if (!invoiceData.accountNumber && user.accountNumber) invoiceData.accountNumber = user.accountNumber;
+            if (!invoiceData.ifscCode && user.ifscCode) invoiceData.ifscCode = user.ifscCode;
+            if (!invoiceData.authorisedSignature && user.authorisedSignature) invoiceData.authorisedSignature = user.authorisedSignature;
         }
 
         if (!invoiceData.supplierName || invoiceData.supplierName.trim() === "") {
@@ -247,6 +241,12 @@ router.post("/create", verifyToken, async (req, res) => {
         }
         if (!invoiceData.items || !Array.isArray(invoiceData.items)) {
             invoiceData.items = [];
+        }
+
+        const tot = Number(invoiceData.total || invoiceData.grandTotal) || 0;
+        const pd = Number(invoiceData.paid || invoiceData.amountPaid) || 0;
+        if (invoiceData.balance === undefined || invoiceData.balance === null || isNaN(Number(invoiceData.balance))) {
+            invoiceData.balance = Math.max(0, Math.round((tot - pd) * 100) / 100);
         }
 
         const newInvoice = new PurchaseInvoice({
@@ -346,6 +346,12 @@ router.put("/:id", verifyToken, async (req, res) => {
         const wasDraft = existingInvoice.status === "draft" || existingInvoice.status === undefined;
         const isNowCompleted = invoiceData.status !== "draft";
         
+        const tot = Number(invoiceData.total !== undefined ? invoiceData.total : existingInvoice.total) || 0;
+        const pd = Number(invoiceData.paid !== undefined ? invoiceData.paid : existingInvoice.paid) || 0;
+        if (invoiceData.balance === undefined || invoiceData.balance === null || isNaN(Number(invoiceData.balance))) {
+            invoiceData.balance = Math.max(0, Math.round((tot - pd) * 100) / 100);
+        }
+
         Object.assign(existingInvoice, invoiceData);
         await existingInvoice.save();
 
@@ -425,18 +431,19 @@ router.get("/all", verifyToken, async (req, res) => {
         const invoices = await PurchaseInvoice.find({ userId: req.user.id }).sort({ createdAt: -1 });
         const user = await User.findById(req.user.id);
         const enrichedInvoices = invoices.map(inv => {
-            const obj = inv.toObject();
-            if (user) {
-                if (!obj.bankName) obj.bankName = user.bankName || "ABC Bank";
-                if (!obj.accountType) obj.accountType = user.accountType || "Current";
-                if (!obj.accountNumber) obj.accountNumber = user.accountNumber || "123456789012";
-                if (!obj.ifscCode) obj.ifscCode = user.ifscCode || "ABCD0001234";
-                if (!obj.authorisedSignature) obj.authorisedSignature = user.authorisedSignature || "Store Manager";
+            const obj = inv.toObject ? inv.toObject() : { ...inv };
+            const tot = Number(obj.total || obj.grandTotal || 0);
+            const pd = Number(obj.paid || obj.amountPaid || 0);
+            if (obj.balance === undefined || obj.balance === null || isNaN(Number(obj.balance))) {
+                obj.balance = Math.max(0, Math.round((tot - pd) * 100) / 100);
             }
-            if (!obj.bankName) obj.bankName = "ABC Bank";
-            if (!obj.accountType) obj.accountType = "Current";
-            if (!obj.accountNumber) obj.accountNumber = "123456789012";
-            if (!obj.ifscCode) obj.ifscCode = "ABCD0001234";
+            if (user) {
+                if (!obj.bankName && user.bankName) obj.bankName = user.bankName;
+                if (!obj.accountType && user.accountType) obj.accountType = user.accountType;
+                if (!obj.accountNumber && user.accountNumber) obj.accountNumber = user.accountNumber;
+                if (!obj.ifscCode && user.ifscCode) obj.ifscCode = user.ifscCode;
+                if (!obj.authorisedSignature && user.authorisedSignature) obj.authorisedSignature = user.authorisedSignature;
+            }
             return obj;
         });
         res.json({ invoices: enrichedInvoices });
@@ -477,11 +484,12 @@ router.get("/:id", verifyToken, async (req, res) => {
 // POST - Record payment for purchase invoice (isolated supplier-payable workflow)
 router.post("/:id/payment", verifyToken, async (req, res) => {
     try {
-        const { amount, paymentMethod, paymentDate, referenceNumber, notes } = req.body;
+        const { amount, paymentMethod, paymentDate, referenceNumber, notes, isCredit } = req.body;
         const idempotencyKey = String(req.body.idempotencyKey || req.headers['idempotency-key'] || referenceNumber || "").trim();
         const payAmt = Math.round((Number(amount) || 0) * 100) / 100;
+        const isCreditPayment = String(paymentMethod || '').toLowerCase() === 'credit' || Boolean(isCredit);
 
-        if (isNaN(payAmt) || payAmt <= 0) {
+        if (isNaN(payAmt) || payAmt < 0 || (!isCreditPayment && payAmt <= 0)) {
             return res.status(400).json({ message: "Invalid payment amount. Amount must be greater than 0." });
         }
         
@@ -494,7 +502,7 @@ router.post("/:id/payment", verifyToken, async (req, res) => {
         const currentPaid = Math.round((Number(invoice.paid) || 0) * 100) / 100;
         const currentBalance = Math.max(0, Math.round((grandTotal - currentPaid) * 100) / 100);
 
-        if (currentBalance <= 0) {
+        if (currentBalance <= 0 && !isCreditPayment) {
             return res.status(400).json({
                 message: "Purchase invoice is already fully paid. Cannot accept further payment.",
                 total: grandTotal,
@@ -513,12 +521,16 @@ router.post("/:id/payment", verifyToken, async (req, res) => {
             });
         }
 
-        const newPaid = Math.min(grandTotal, Math.round((currentPaid + payAmt) * 100) / 100);
-        const newBalance = Math.max(0, Math.round((grandTotal - newPaid) * 100) / 100);
+        let newPaid = currentPaid;
+        let newBalance = currentBalance;
+        if (!isCreditPayment || payAmt > 0) {
+            newPaid = Math.min(grandTotal, Math.round((currentPaid + payAmt) * 100) / 100);
+            newBalance = Math.max(0, Math.round((grandTotal - newPaid) * 100) / 100);
+        }
         
         invoice.paid = newPaid;
         invoice.balance = newBalance;
-        if (newBalance === 0) {
+        if (newBalance === 0 && grandTotal > 0) {
             invoice.status = 'paid';
         }
         if (paymentMethod) {
@@ -541,15 +553,32 @@ router.post("/:id/payment", verifyToken, async (req, res) => {
 
 router.delete("/:id", verifyToken, async (req, res) => {
     try {
-        const deleted = await PurchaseInvoice.findOneAndDelete({ _id: req.params.id, userId: req.user.id });
+        const cleanId = String(req.params.id).trim();
+        const idFilter = mongoose.Types.ObjectId.isValid(cleanId)
+            ? { $or: [{ _id: cleanId }, { billNo: cleanId }] }
+            : { billNo: cleanId };
+
+        const userIdObj = mongoose.Types.ObjectId.isValid(req.user.id) ? new mongoose.Types.ObjectId(req.user.id) : req.user.id;
+        const deleted = await PurchaseInvoice.findOneAndDelete({
+            ...idFilter,
+            userId: { $in: [req.user.id, userIdObj] }
+        });
         if (!deleted) {
             return res.status(404).json({ message: "Purchase invoice not found" });
         }
 
         // Remove automated Bookkeeping Entry
-        await removeAutomatedBookkeepingEntry({
-            userId: req.user.id,
-            referenceId: `purchase_inv_${req.params.id}`
+        const refIds = [
+            `purchase_inv_${deleted._id}`,
+            `purchase_inv_${deleted.billNo}`,
+            `purchase_${deleted._id}`,
+            `purchase_${deleted.billNo}`
+        ];
+        await BookkeepingEntry.deleteMany({
+            $or: [
+                { referenceId: { $in: refIds } },
+                { description: new RegExp(`Purchase Invoice ${deleted.billNo}\\b`, 'i') }
+            ]
         });
 
         res.json({ message: "Purchase invoice deleted" });

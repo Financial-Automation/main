@@ -59,7 +59,7 @@ test.before(async () => {
     billDate: thisMonthDate,
   });
 
-  const secret = process.env.JWT_SECRET || "0069cff5788a79456b669c22226ae865030898099c7b76467ae1cbdf12cdbea29a4fb839215600cb3af802cde900104e85ce421ff2a02a33920282359c3825c4";
+  const secret = process.env.JWT_SECRET || "fallback_jwt_secret_2024_finance_app";
   authToken = jwt.sign(
     { id: testUserId.toString(), email: "cfo_test@saaiss.in", role: "admin" },
     secret,

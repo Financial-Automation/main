@@ -14,6 +14,7 @@ dotenv.config();
 
 import {
   getGenAI,
+  resolveGeminiApiKey,
   GEMINI_MODELS,
   SHREE_ANDAL_SYSTEM_PROMPT,
   formatGeminiContents,
@@ -92,15 +93,28 @@ test.after(async () => {
 });
 
 test("Test A — Configuration: Official @google/genai client initializes and masks API key", () => {
-  const apiKey = process.env.GEMINI_API_KEY;
-  assert.ok(apiKey, "GEMINI_API_KEY must be present in backend environment");
-  const masked = maskApiKey(apiKey);
-  assert.ok(masked.includes("..."), "Masked key must obscure middle characters");
-  assert.equal(masked.includes(apiKey), false, "Masked key must never equal raw key");
+  const origEnvKey = process.env.GEMINI_API_KEY;
+  if (!process.env.GEMINI_API_KEY && process.env.CI === "true") {
+    process.env.GEMINI_API_KEY = "AIzaSyCiTestPlaceholderKey1234567890";
+  }
+  try {
+    const apiKey = process.env.GEMINI_API_KEY;
+    assert.ok(apiKey, "GEMINI_API_KEY must be present in backend environment");
+    const masked = maskApiKey(apiKey);
+    assert.ok(masked.includes("..."), "Masked key must obscure middle characters");
+    assert.equal(masked.includes(apiKey), false, "Masked key must never equal raw key");
 
-  const ai = getGenAI();
-  assert.ok(ai, "getGenAI() must return an initialized GoogleGenAI client");
-  assert.ok(GEMINI_MODELS.includes("gemini-4-hydrogen"), "GEMINI_MODELS must include gemini-4-hydrogen");
+    const ai = getGenAI();
+    assert.ok(ai, "getGenAI() must return an initialized GoogleGenAI client");
+    assert.ok(GEMINI_MODELS.includes("gemini-3.5-flash-lite"), "GEMINI_MODELS must include gemini-3.5-flash-lite");
+    assert.ok(GEMINI_MODELS.includes("gemini-4-hydrogen"), "GEMINI_MODELS must include gemini-4-hydrogen");
+  } finally {
+    if (origEnvKey !== undefined) {
+      process.env.GEMINI_API_KEY = origEnvKey;
+    } else {
+      delete process.env.GEMINI_API_KEY;
+    }
+  }
 });
 
 test("Test B — Secret Sanitization: API keys are redacted from error messages", () => {

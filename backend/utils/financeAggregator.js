@@ -2,6 +2,30 @@ import mongoose from "mongoose";
 import BookkeepingEntry from "../models/BookkeepingEntry.js";
 import Sale from "../models/Sale.js";
 
+// Safe 15-second max TTL tenant-isolated in-memory cache for read-only financial summaries
+const financeCache = new Map();
+const FINANCE_CACHE_TTL_MS = 15000;
+
+export function invalidateFinanceCache(userId) {
+    if (!userId) return;
+    const userIdStr = userId.toString();
+    for (const key of financeCache.keys()) {
+        if (key.startsWith(userIdStr + ":")) {
+            financeCache.delete(key);
+        }
+    }
+}
+
+const getCachedOrFetch = async (cacheKey, fetchFn) => {
+    const cached = financeCache.get(cacheKey);
+    if (cached && (Date.now() - cached.timestamp < FINANCE_CACHE_TTL_MS)) {
+        return cached.data;
+    }
+    const data = await fetchFn();
+    financeCache.set(cacheKey, { data, timestamp: Date.now() });
+    return data;
+};
+
 // Helper to get models registered inline in routes
 const getInvoiceModel = () => {
     try {
@@ -96,16 +120,34 @@ export function resolvePeriod(period) {
  * with safe fallback to non-cancelled Sales/Purchase invoices when ledger entries are absent.
  */
 export async function getFinanceMetrics(userId, start, end) {
+    const cacheKey = `${userId}:metrics:${start}:${end}`;
+    return getCachedOrFetch(cacheKey, async () => {
     const startDate = new Date(start);
     const endDate = new Date(end);
     const userFilter = buildUserFilter(userId);
 
-    // 1. Fetch Bookkeeping Entries for the period
-    const bookkeepingEntries = await BookkeepingEntry.find({
-        ...userFilter,
-        isDeleted: { $ne: true },
-        date: { $gte: startDate, $lte: endDate }
-    });
+    const Invoice = getInvoiceModel();
+    const PurchaseInvoice = getPurchaseInvoiceModel();
+
+    // Parallelize independent database queries with selective field projections and .lean()
+    const [bookkeepingEntries, salesInvoices, purchaseInvoices] = await Promise.all([
+        BookkeepingEntry.find({
+            ...userFilter,
+            isDeleted: { $ne: true },
+            date: { $gte: startDate, $lte: endDate }
+        }).select("type amount category date").lean(),
+        Invoice ? Invoice.find({
+            ...userFilter,
+            isDeleted: { $ne: true },
+            sourceInvoiceType: { $ne: "purchase" },
+            invoiceDate: { $lte: endDate }
+        }).select("paymentStatus status isDeleted balanceDue balance grandTotal total amountPaid paid paymentMethod saleType taxAmount totalTax refundAmount invoiceDate createdAt").lean() : Promise.resolve([]),
+        PurchaseInvoice ? PurchaseInvoice.find({
+            ...userFilter,
+            isDeleted: { $ne: true },
+            createdAt: { $lte: endDate }
+        }).select("status paymentStatus isDeleted balance total grandTotal paid amountPaid totalTax taxAmount billDate createdAt").lean() : Promise.resolve([])
+    ]);
 
     const bkIncomeEntries = bookkeepingEntries.filter(e => e.type === "income" || e.type === "Income");
     const bkExpenseEntries = bookkeepingEntries.filter(e => e.type === "expense" || e.type === "Expense");
@@ -130,67 +172,57 @@ export async function getFinanceMetrics(userId, start, end) {
     const amortization = roundDec(bkCategoryExpenses["Amortization"] || bkCategoryExpenses["amortization"] || 0);
 
     // Accounts Receivable and Accounts Payable (always excluding cancelled/void/deleted)
-    const Invoice = getInvoiceModel();
-    let salesInvoiceOutstanding = 0;
-    let periodSalesTotal = 0;
-    let periodSalesTax = 0;
-    let salesInvoices = [];
-    if (Invoice) {
-        const rawSales = await Invoice.find({
-            ...userFilter,
-            isDeleted: { $ne: true },
-            sourceInvoiceType: { $ne: "purchase" },
-            invoiceDate: { $lte: endDate }
-        });
-        salesInvoices = rawSales.filter(inv => !isCancelledRecord(inv));
-        salesInvoiceOutstanding = roundDec(salesInvoices
-            .filter(inv => inv.paymentStatus !== "paid" && inv.status !== "paid")
-            .reduce((sum, inv) => {
-                const total = Number(inv.grandTotal ?? inv.total) || 0;
-                const paid = Number(inv.amountPaid ?? inv.paid) || 0;
-                const bal = inv.balanceDue !== undefined && inv.balanceDue !== null
-                    ? Number(inv.balanceDue)
-                    : Math.max(0, total - paid);
-                return sum + Math.max(0, bal);
-            }, 0));
-
-        const periodSales = salesInvoices.filter(inv => {
-            const d = new Date(inv.invoiceDate || inv.createdAt);
-            return d >= startDate && d <= endDate;
-        });
-        periodSalesTotal = roundDec(periodSales.reduce((sum, inv) => sum + Math.max(0, (Number(inv.grandTotal ?? inv.total) || 0) - (Number(inv.refundAmount) || 0)), 0));
-        periodSalesTax = roundDec(periodSales.reduce((sum, inv) => sum + (Number(inv.taxAmount ?? inv.totalTax) || 0), 0));
-    }
-
-    const PurchaseInvoice = getPurchaseInvoiceModel();
-    let purchaseInvoiceOutstanding = 0;
-    let periodPurchaseTotal = 0;
-    let periodPurchaseTax = 0;
-    let purchaseInvoices = [];
-    if (PurchaseInvoice) {
-        const rawPurchases = await PurchaseInvoice.find({
-            ...userFilter,
-            isDeleted: { $ne: true },
-            createdAt: { $lte: endDate }
-        });
-        purchaseInvoices = rawPurchases.filter(inv => !isCancelledRecord(inv));
-        purchaseInvoiceOutstanding = roundDec(purchaseInvoices.reduce((sum, inv) => {
-            if (inv.status === "paid") return sum;
-            const total = Number(inv.total ?? inv.grandTotal) || 0;
-            const paid = Number(inv.paid ?? inv.amountPaid) || 0;
-            const bal = inv.balance !== undefined && inv.balance !== null
-                ? Number(inv.balance)
-                : Math.max(0, total - paid);
+    const activeSales = salesInvoices.filter(inv => !isCancelledRecord(inv));
+    const salesInvoiceOutstanding = roundDec(activeSales
+        .filter(inv => {
+            const method = String(inv.paymentMethod || inv.saleType || "").trim().toLowerCase();
+            const isCredit = method === "credit";
+            if (isCredit) return true;
+            return inv.paymentStatus !== "paid" && inv.status !== "paid";
+        })
+        .reduce((sum, inv) => {
+            const method = String(inv.paymentMethod || inv.saleType || "").trim().toLowerCase();
+            const isCredit = method === "credit";
+            const tot = Number(inv.grandTotal ?? inv.total) || 0;
+            const pd = Number(inv.amountPaid ?? inv.paid) || 0;
+            let bal = (inv.balanceDue !== undefined && inv.balanceDue !== null && !isNaN(Number(inv.balanceDue)))
+                ? Number(inv.balanceDue)
+                : ((inv.balance !== undefined && inv.balance !== null && !isNaN(Number(inv.balance)))
+                    ? Number(inv.balance)
+                    : Math.max(0, tot - pd));
+            if (isCredit && pd === 0 && bal === 0 && tot > 0) {
+                bal = tot;
+            }
+            if (pd > 0) {
+                bal = Math.max(0, tot - pd);
+            }
             return sum + Math.max(0, bal);
         }, 0));
 
-        const periodPurchases = purchaseInvoices.filter(inv => {
-            const d = new Date(inv.billDate || inv.createdAt);
-            return d >= startDate && d <= endDate;
-        });
-        periodPurchaseTotal = roundDec(periodPurchases.reduce((sum, inv) => sum + (Number(inv.total ?? inv.grandTotal) || 0), 0));
-        periodPurchaseTax = roundDec(periodPurchases.reduce((sum, inv) => sum + (Number(inv.totalTax ?? inv.taxAmount) || 0), 0));
-    }
+    const periodSales = activeSales.filter(inv => {
+        const d = new Date(inv.invoiceDate || inv.createdAt);
+        return d >= startDate && d <= endDate;
+    });
+    const periodSalesTotal = roundDec(periodSales.reduce((sum, inv) => sum + Math.max(0, (Number(inv.grandTotal ?? inv.total) || 0) - (Number(inv.refundAmount) || 0)), 0));
+    const periodSalesTax = roundDec(periodSales.reduce((sum, inv) => sum + (Number(inv.taxAmount ?? inv.totalTax) || 0), 0));
+
+    const activePurchases = purchaseInvoices.filter(inv => !isCancelledRecord(inv));
+    const purchaseInvoiceOutstanding = roundDec(activePurchases.reduce((sum, inv) => {
+        if (inv.status === "paid") return sum;
+        const tot = Number(inv.total ?? inv.grandTotal) || 0;
+        const pd = Number(inv.paid ?? inv.amountPaid) || 0;
+        const bal = (inv.balance !== undefined && inv.balance !== null && !isNaN(Number(inv.balance)))
+            ? Number(inv.balance)
+            : Math.max(0, tot - pd);
+        return sum + Math.max(0, bal);
+    }, 0));
+
+    const periodPurchases = activePurchases.filter(inv => {
+        const d = new Date(inv.billDate || inv.createdAt);
+        return d >= startDate && d <= endDate;
+    });
+    const periodPurchaseTotal = roundDec(periodPurchases.reduce((sum, inv) => sum + (Number(inv.total ?? inv.grandTotal) || 0), 0));
+    const periodPurchaseTax = roundDec(periodPurchases.reduce((sum, inv) => sum + (Number(inv.totalTax ?? inv.taxAmount) || 0), 0));
 
     // Use BookkeepingEntry when present; fall back to Sales/Purchase invoices only when ledger entries are absent
     const totalRevenue = bkIncomeEntries.length > 0 ? bkTotalRevenue : periodSalesTotal;
@@ -242,21 +274,45 @@ export async function getFinanceMetrics(userId, start, end) {
             gstPayable: roundDec(Math.max(0, periodSalesTax - periodPurchaseTax))
         }
     };
+});
 }
 
 /**
  * Calculates live Balance Sheet using BookkeepingEntry as the central transaction ledger.
  */
 export async function getLiveBalanceSheet(userId, period = "this-month") {
+    const cacheKey = `${userId}:bs:${period}`;
+    return getCachedOrFetch(cacheKey, async () => {
     const { endDate } = resolvePeriod(period);
     const userFilter = buildUserFilter(userId);
 
-    // Cumulative Bookkeeping Entries up to period end
-    const cumulativeEntries = await BookkeepingEntry.find({
-        ...userFilter,
-        isDeleted: { $ne: true },
-        date: { $lte: endDate }
-    });
+    const Invoice = getInvoiceModel();
+    const PurchaseInvoice = getPurchaseInvoiceModel();
+    const InventoryItem = getInventoryItemModel();
+
+    // Parallelize independent database queries with selective field projections and .lean()
+    const [cumulativeEntries, salesInvoices, purchaseInvoices, inventoryItems] = await Promise.all([
+        BookkeepingEntry.find({
+            ...userFilter,
+            isDeleted: { $ne: true },
+            date: { $lte: endDate }
+        }).select("type amount category date").lean(),
+        Invoice ? Invoice.find({
+            ...userFilter,
+            isDeleted: { $ne: true },
+            sourceInvoiceType: { $ne: "purchase" },
+            invoiceDate: { $lte: endDate }
+        }).select("paymentStatus status isDeleted balanceDue balance grandTotal total amountPaid paid paymentMethod saleType").lean() : Promise.resolve([]),
+        PurchaseInvoice ? PurchaseInvoice.find({
+            ...userFilter,
+            isDeleted: { $ne: true },
+            createdAt: { $lte: endDate }
+        }).select("status paymentStatus isDeleted balance total grandTotal paid amountPaid").lean() : Promise.resolve([]),
+        InventoryItem ? InventoryItem.find({
+            ...userFilter,
+            isDeleted: { $ne: true }
+        }).select("quantity price costPrice").lean() : Promise.resolve([])
+    ]);
 
     const cumulativeIncome = roundDec(cumulativeEntries
         .filter(e => e.type === "income" || e.type === "Income")
@@ -267,57 +323,44 @@ export async function getLiveBalanceSheet(userId, period = "this-month") {
         .reduce((sum, e) => sum + (Number(e.amount) || 0), 0));
 
     // Accounts Receivable & Accounts Payable (excluding cancelled/void/deleted)
-    const Invoice = getInvoiceModel();
-    let accountsReceivable = 0;
-    if (Invoice) {
-        const rawSales = await Invoice.find({
-            ...userFilter,
-            isDeleted: { $ne: true },
-            sourceInvoiceType: { $ne: "purchase" },
-            invoiceDate: { $lte: endDate }
-        });
-        accountsReceivable = roundDec(rawSales
-            .filter(inv => !isCancelledRecord(inv) && inv.paymentStatus !== "paid" && inv.status !== "paid")
-            .reduce((sum, inv) => {
-                const total = Number(inv.grandTotal ?? inv.total) || 0;
-                const paid = Number(inv.amountPaid ?? inv.paid) || 0;
-                const bal = inv.balanceDue !== undefined && inv.balanceDue !== null
-                    ? Number(inv.balanceDue)
-                    : Math.max(0, total - paid);
-                return sum + Math.max(0, bal);
-            }, 0));
-    }
-
-    const PurchaseInvoice = getPurchaseInvoiceModel();
-    let accountsPayable = 0;
-    if (PurchaseInvoice) {
-        const rawPurchases = await PurchaseInvoice.find({
-            ...userFilter,
-            isDeleted: { $ne: true },
-            createdAt: { $lte: endDate }
-        });
-        accountsPayable = roundDec(rawPurchases
-            .filter(inv => !isCancelledRecord(inv) && inv.status !== "paid")
-            .reduce((sum, inv) => {
-                const total = Number(inv.total ?? inv.grandTotal) || 0;
-                const paid = Number(inv.paid ?? inv.amountPaid) || 0;
-                const bal = inv.balance !== undefined && inv.balance !== null
+    const accountsReceivable = roundDec(salesInvoices
+        .filter(inv => {
+            if (isCancelledRecord(inv)) return false;
+            const method = String(inv.paymentMethod || inv.saleType || "").trim().toLowerCase();
+            const isCredit = method === "credit";
+            if (isCredit) return true;
+            return inv.paymentStatus !== "paid" && inv.status !== "paid";
+        })
+        .reduce((sum, inv) => {
+            const method = String(inv.paymentMethod || inv.saleType || "").trim().toLowerCase();
+            const isCredit = method === "credit";
+            const tot = Number(inv.grandTotal ?? inv.total) || 0;
+            const pd = Number(inv.amountPaid ?? inv.paid) || 0;
+            let bal = (inv.balanceDue !== undefined && inv.balanceDue !== null && !isNaN(Number(inv.balanceDue)))
+                ? Number(inv.balanceDue)
+                : ((inv.balance !== undefined && inv.balance !== null && !isNaN(Number(inv.balance)))
                     ? Number(inv.balance)
-                    : Math.max(0, total - paid);
-                return sum + Math.max(0, bal);
-            }, 0));
-    }
+                    : Math.max(0, tot - pd));
+            if (isCredit && pd === 0 && bal === 0 && tot > 0) {
+                bal = tot;
+            }
+            if (pd > 0) {
+                bal = Math.max(0, tot - pd);
+            }
+            return sum + Math.max(0, bal);
+        }, 0));
 
-    // Current Inventory Stock Valuation
-    const InventoryItem = getInventoryItemModel();
-    let currentInventoryValuation = 0;
-    if (InventoryItem) {
-        const inventoryItems = await InventoryItem.find({
-            ...userFilter,
-            isDeleted: { $ne: true }
-        });
-        currentInventoryValuation = roundDec(inventoryItems.reduce((sum, item) => sum + ((item.quantity || 0) * (item.costPrice || item.price || 0)), 0));
-    }
+    const accountsPayable = roundDec(purchaseInvoices.reduce((sum, inv) => {
+        if (isCancelledRecord(inv) || inv.status === "paid") return sum;
+        const tot = Number(inv.total ?? inv.grandTotal) || 0;
+        const pd = Number(inv.paid ?? inv.amountPaid) || 0;
+        const bal = (inv.balance !== undefined && inv.balance !== null && !isNaN(Number(inv.balance)))
+            ? Number(inv.balance)
+            : Math.max(0, tot - pd);
+        return sum + Math.max(0, bal);
+    }, 0));
+
+    const currentInventoryValuation = roundDec(inventoryItems.reduce((sum, item) => sum + ((item.quantity || 0) * (item.costPrice || item.price || 0)), 0));
 
     // Cash and Bank Balance: Actual Cash Collected - Actual Cash Disbursed
     const actualCashCollected = Math.max(0, cumulativeIncome - accountsReceivable);
@@ -387,9 +430,12 @@ export async function getLiveBalanceSheet(userId, period = "this-month") {
             ]
         }
     };
+});
 }
 
 export async function getGstAnalytics(userId, period = "this-month") {
+    const cacheKey = `${userId}:gst:${period}`;
+    return getCachedOrFetch(cacheKey, async () => {
     const { startDate, endDate } = resolvePeriod(period);
     const userFilter = buildUserFilter(userId);
 
@@ -402,7 +448,7 @@ export async function getGstAnalytics(userId, period = "this-month") {
             isDeleted: { $ne: true },
             sourceInvoiceType: { $ne: "purchase" },
             invoiceDate: { $gte: startDate, $lte: endDate }
-        });
+        }).select("subtotal items cgst sgst igst taxAmount totalTax status paymentStatus isDeleted").lean();
         salesInvoices = rawSales.filter(inv => !isCancelledRecord(inv));
     }
 
@@ -411,7 +457,7 @@ export async function getGstAnalytics(userId, period = "this-month") {
         ...userFilter,
         isDeleted: { $ne: true },
         saleDate: { $gte: startDate, $lte: endDate }
-    });
+    }).select("subtotal cgstAmount sgstAmount igstAmount cgst sgst igst gstAmount taxAmount").lean();
 
     // 3. Fetch Purchase Invoices (excluding cancelled/void/deleted)
     const PurchaseInvoice = getPurchaseInvoiceModel();
@@ -421,7 +467,7 @@ export async function getGstAnalytics(userId, period = "this-month") {
             ...userFilter,
             isDeleted: { $ne: true },
             createdAt: { $gte: startDate, $lte: endDate }
-        });
+        }).select("subtotal totalCgst totalSgst totalIgst cgst sgst igst totalTax taxAmount items status paymentStatus isDeleted").lean();
         purchaseInvoices = rawPurchases.filter(inv => !isCancelledRecord(inv));
     }
 
@@ -535,4 +581,5 @@ export async function getGstAnalytics(userId, period = "this-month") {
             purchaseGst: inputGst
         }
     };
+});
 }

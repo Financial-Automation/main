@@ -1,10 +1,13 @@
 import express from "express";
+import compression from "compression";
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import cors from "cors";
 import dotenv from "dotenv";
 import path from "path";
+import fs from "fs";
+import { execSync } from "child_process";
 import { fileURLToPath } from "url";
 import dns from "dns";
 import Razorpay from "razorpay";
@@ -23,10 +26,45 @@ import { validateGeminiConfig } from "./utils/geminiClient.js";
 import { sendResetEmail } from "./utils/emailService.js";
 import crypto from "crypto";
 
+import { performance } from "perf_hooks";
+import { initMongoAPM } from "./utils/inventoryInstrumentation.js";
+import { getFinanceMetrics, getLiveBalanceSheet, resolvePeriod } from "./utils/financeAggregator.js";
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 dotenv.config({ path: path.resolve(__dirname, ".env") });
+dotenv.config({ path: path.resolve(__dirname, "../.env") });
 dotenv.config();
+
+const resolveAppCommitSha = () => {
+  try {
+    const shaFile = path.resolve(__dirname, "../.deploy-sha");
+    if (fs.existsSync(shaFile)) {
+      const fileSha = fs.readFileSync(shaFile, "utf8").trim();
+      if (fileSha) return fileSha;
+    }
+  } catch {
+    // Ignore file read errors
+  }
+  const envSha = process.env.DEPLOY_SHA || process.env.APP_COMMIT_SHA || process.env.GITHUB_SHA;
+  if (envSha && envSha.trim()) {
+    return envSha.trim();
+  }
+  try {
+    const gitSha = execSync("git rev-parse HEAD", {
+      cwd: path.resolve(__dirname, ".."),
+      encoding: "utf8",
+      timeout: 1000,
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim();
+    if (gitSha) return gitSha;
+  } catch {
+    // Ignore git resolution errors
+  }
+  return "unknown";
+};
+
+const APP_COMMIT_SHA = resolveAppCommitSha();
 
 const planKeyToName = {
   // New plan keys
@@ -65,7 +103,41 @@ import customerRoutes from "./routes/customerRoutes.js";
 import invoiceTemplateRoutes from "./routes/invoiceTemplateRoutes.js";
 import purchaseInvoiceTemplateRoutes from "./routes/purchaseInvoiceTemplateRoutes.js";
 
+// Enforce production environment variable validation
+if (process.env.NODE_ENV === "production") {
+  const missingEnvs = [];
+  if (!process.env.PRO_MONGO_URI) missingEnvs.push("PRO_MONGO_URI");
+  if (!process.env.JWT_SECRET) missingEnvs.push("JWT_SECRET");
+  if (missingEnvs.length > 0) {
+    console.error(`❌ FATAL PRODUCTION CONFIG ERROR: Missing required environment variables: ${missingEnvs.join(", ")}`);
+    console.error("💡 Please configure these variables in your deployment environment or backend/.env file.");
+    process.exit(1);
+  }
+}
+
+const isDevModeAllowed = () => process.env.NODE_ENV !== "production" && process.env.DEV_MODE === "true";
 const app = express();
+app.use(compression());
+
+// ✅ Request arrival timestamp & Performance Debug Middleware
+app.use((req, res, next) => {
+  req._t_arrival = performance.now();
+  if (process.env.PERF_DEBUG === "true") {
+    const startTime = performance.now();
+    const reqTimestamp = new Date().toISOString();
+    if (!req._corrId) {
+      req._corrId = crypto.randomBytes(4).toString("hex");
+    }
+    req._reqStartTime = req._reqStartTime || startTime;
+    const corrId = req._corrId;
+
+    res.on("finish", () => {
+      const duration = (performance.now() - startTime).toFixed(2);
+      console.log(`[PERF_DEBUG] [${corrId}] [${reqTimestamp}] ${req.method} ${req.originalUrl || req.url} - Status ${res.statusCode} - Total lifecycle: ${duration} ms`);
+    });
+  }
+  next();
+});
 
 // ✅ Razorpay Configuration
 if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
@@ -73,8 +145,8 @@ if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
 }
 
 const razorpay = new Razorpay({
-  key_id: process.env.RAZORPAY_KEY_ID,
-  key_secret: process.env.RAZORPAY_KEY_SECRET,
+  key_id: process.env.RAZORPAY_KEY_ID || "rzp_test_placeholder",
+  key_secret: process.env.RAZORPAY_KEY_SECRET || "placeholder_secret",
 });
 
 // ✅ Middleware
@@ -111,8 +183,27 @@ app.use(cors(corsOptions));
 app.use("/uploads", express.static("uploads"));
 
 app.get("/api/health", (_req, res) => {
-  res.json({ status: "ok" });
+  const isConnected = mongoose.connection.readyState === 1;
+  const dbStateMap = {
+    0: "disconnected",
+    1: "connected",
+    2: "connecting",
+    3: "disconnecting"
+  };
+  const dbStatus = dbStateMap[mongoose.connection.readyState] || "unknown";
+
+  if (isConnected) {
+    return res.json({ status: "ok", database: dbStatus, commit: APP_COMMIT_SHA });
+  }
+
+  return res.status(503).json({
+    status: "degraded",
+    database: dbStatus,
+    commit: APP_COMMIT_SHA,
+    message: "Database service is not connected."
+  });
 });
+
 
 // Security headers for production
 if (process.env.DEV_MODE !== 'true') {
@@ -125,21 +216,34 @@ if (process.env.DEV_MODE !== 'true') {
   });
 }
 
-// ✅ MongoDB Connection - Dynamic based on DEV_MODE with fallback
+// ✅ MongoDB Connection - Dynamic based on DEV_MODE with fail-closed guard
 const isDevelopment = process.env.DEV_MODE === 'true';
-let mongoUri = isDevelopment ? process.env.DEV_MONGO_URI : process.env.PRO_MONGO_URI;
+const blockProdFallback = process.env.BLOCK_PROD_FALLBACK !== 'false';
+
+// Strict URI selection: Never fallback to production URI in development
+let mongoUri;
+if (isDevelopment) {
+  mongoUri = process.env.DEV_MONGO_URI || "mongodb://127.0.0.1:27017/Financialautomation";
+} else {
+  mongoUri = process.env.PRO_MONGO_URI;
+}
 
 console.log(`🔧 Environment: ${isDevelopment ? 'Development' : 'Production'}`);
 console.log(`🔧 Primary MongoDB: ${isDevelopment ? 'Local Database' : 'Cloud Database'}`);
+console.log(`🛡️  Fail-Closed Guard (BLOCK_PROD_FALLBACK): ${blockProdFallback ? 'Enabled' : 'Disabled'}`);
 
 // Configure Mongoose global buffering & timeouts
 mongoose.set("bufferTimeoutMS", 5000);
 
-const mongooseOptions = {
+const mongoOptions = {
+  maxPoolSize: Number(process.env.MAX_POOL_SIZE) || 100,
+  minPoolSize: 20,
+  maxIdleTimeMS: 30000,
   serverSelectionTimeoutMS: 5000,
   socketTimeoutMS: 45000,
   connectTimeoutMS: 10000,
   family: 4, // Force IPv4 on dual-stack hosts to prevent lookup delays
+  monitorCommands: true,
 };
 
 let isConnecting = false;
@@ -164,26 +268,37 @@ mongoose.connection.on("error", (err) => {
   console.error("⚠️ MongoDB connection error:", err.message);
 });
 
-// Connect to MongoDB with fallback mechanism
+// Connect to MongoDB with resilient fail-closed / fallback mechanism
 const connectToMongoDB = async () => {
   if (isConnecting || mongoose.connection.readyState === 1) return;
   isConnecting = true;
+  initMongoAPM(mongoose);
   try {
-    await mongoose.connect(mongoUri, mongooseOptions);
+    await mongoose.connect(mongoUri, mongoOptions);
     console.log("✅ MongoDB Connected Successfully");
     console.log(`📍 Database: ${isDevelopment ? 'localhost:27017' : 'Cloud Atlas'}`);
   } catch (err) {
-    console.error("❌ Primary MongoDB Connection Failed:", err.message);
+    console.error(`❌ ${isDevelopment ? 'Local' : 'Primary'} MongoDB Connection Failed:`, err.message);
 
-    if (isDevelopment && process.env.PRO_MONGO_URI) {
-      console.log("🔄 Falling back to Cloud Database...");
-      try {
-        await mongoose.connect(process.env.PRO_MONGO_URI, mongooseOptions);
-        console.log("✅ MongoDB Connected Successfully (Fallback to Cloud)");
-        console.log("📍 Database: Cloud Atlas (Fallback)");
-      } catch (fallbackErr) {
-        console.error("❌ Fallback MongoDB Connection Failed:", fallbackErr.message);
+    if (isDevelopment) {
+      if (blockProdFallback) {
+        console.error("🚫 BLOCK_PROD_FALLBACK active: Refusing fallback to Cloud Atlas / PRO_MONGO_URI in development mode.");
+        console.error("💡 Local MongoDB service is missing or stopped.");
+        console.error("   To start local MongoDB, run:");
+        console.error("   ./backend/node_modules/.cache/mongodb-memory-server/mongod-arm64-darwin-8.2.6 --dbpath ~/.mongodb/data --port 27017 --bind_ip 127.0.0.1");
+      } else if (process.env.PRO_MONGO_URI) {
+        console.log("🔄 Falling back to Cloud Database...");
+        try {
+          await mongoose.connect(process.env.PRO_MONGO_URI, mongoOptions);
+          console.log("✅ MongoDB Connected Successfully (Fallback to Cloud)");
+          console.log("📍 Database: Cloud Atlas (Fallback)");
+        } catch (fallbackErr) {
+          console.error("❌ Fallback MongoDB Connection Failed:", fallbackErr.message);
+        }
       }
+    } else {
+      console.error("❌ Production MongoDB Connection Failed");
+      console.error("💡 Please check your cloud database configuration");
     }
     scheduleReconnect();
   } finally {
@@ -194,8 +309,13 @@ const connectToMongoDB = async () => {
 // Database connection readiness check middleware
 // Prevents buffering timeouts like "Operation users.findOne() buffering timed out after 10000ms"
 app.use((req, res, next) => {
-  // Allow health check and static uploads through even if DB is reconnecting
-  if (req.path === "/api/health" || req.path.startsWith("/uploads/")) {
+  // Allow health check, OPTIONS, and static uploads through even if DB is reconnecting
+  if (
+    req.method === "OPTIONS" ||
+    req.path === "/api/health" ||
+    req.path === "/health" ||
+    req.path.startsWith("/uploads/")
+  ) {
     return next();
   }
   if (mongoose.connection.readyState !== 1) {
@@ -248,10 +368,10 @@ const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 app.post("/api/signup", async (req, res) => {
   try {
     const { email, password, storePassword, role = "admin" } = req.body;
-    const cleanEmail = email ? email.trim().toLowerCase() : "";
-
-    if (!cleanEmail || !password)
-      return res.status(400).json({ success: false, message: "Email and password are required" });
+    if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) {
+      return res.status(400).json({ success: false, message: "Email and password must be valid strings" });
+    }
+    const cleanEmail = email.trim().toLowerCase();
 
     const existingUser = await User.findOne({ email: { $regex: new RegExp(`^${escapeRegex(cleanEmail)}$`, 'i') } });
     if (existingUser)
@@ -260,7 +380,7 @@ app.post("/api/signup", async (req, res) => {
     const allowedRoles = ["admin", "instore"];
     const userRole = allowedRoles.includes(role) ? role : "admin";
     const hashedPassword = await bcrypt.hash(password, 10);
-    const hashedStorePassword = storePassword ? await bcrypt.hash(storePassword, 10) : undefined;
+    const hashedStorePassword = typeof storePassword === "string" && storePassword ? await bcrypt.hash(storePassword, 10) : undefined;
     const newUser = new User({ email: cleanEmail, password: hashedPassword, storePassword: hashedStorePassword, role: userRole });
     await newUser.save();
 
@@ -280,11 +400,10 @@ app.post("/api/signup", async (req, res) => {
 app.post("/api/signup-trial", async (req, res) => {
   try {
     const { email, password, storePassword, name, role = "admin" } = req.body;
-    const cleanEmail = email ? email.trim().toLowerCase() : "";
-
-    if (!cleanEmail || !password) {
-      return res.status(400).json({ success: false, message: "Email and password are required" });
+    if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) {
+      return res.status(400).json({ success: false, message: "Email and password must be valid strings" });
     }
+    const cleanEmail = email.trim().toLowerCase();
 
     const existingUser = await User.findOne({ email: { $regex: new RegExp(`^${escapeRegex(cleanEmail)}$`, 'i') } });
     if (existingUser) {
@@ -298,10 +417,10 @@ app.post("/api/signup-trial", async (req, res) => {
     const allowedRoles = ["admin", "instore"];
     const userRole = allowedRoles.includes(role) ? role : "admin";
     const hashedPassword = await bcrypt.hash(password, 10);
-    const hashedStorePassword = storePassword ? await bcrypt.hash(storePassword, 10) : undefined;
+    const hashedStorePassword = typeof storePassword === "string" && storePassword ? await bcrypt.hash(storePassword, 10) : undefined;
     const newUser = new User({
       email: cleanEmail,
-      name: name || cleanEmail.split("@")[0],
+      name: typeof name === "string" ? name : cleanEmail.split("@")[0],
       password: hashedPassword,
       storePassword: hashedStorePassword,
       subscriptionStatus: "active",
@@ -365,8 +484,9 @@ app.post("/api/signin", async (req, res) => {
   try {
     const { email, password, role, loginAs } = req.body;
 
-    if (!email || !password)
-      return res.status(400).json({ success: false, message: "Email and password are required" });
+    if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) {
+      return res.status(400).json({ success: false, message: "Email and password must be valid strings" });
+    }
 
     const cleanEmail = email.trim().toLowerCase();
     let user = await User.findOne({ email: cleanEmail });
@@ -374,33 +494,8 @@ app.post("/api/signin", async (req, res) => {
       user = await User.findOne({ email: { $regex: new RegExp(`^${escapeRegex(cleanEmail)}$`, 'i') } });
     }
 
-    const isDevOrInMemory = !process.env.PRO_MONGO_URI || process.env.DEV_MODE === "true";
-
     if (!user) {
-      if (isDevOrInMemory) {
-        console.log(`👤 Auto-registering new user on login: ${cleanEmail}`);
-        const hashedPassword = await bcrypt.hash(password, 10);
-        const subscriptionStartDate = new Date();
-        const trialEndDate = new Date(subscriptionStartDate);
-        trialEndDate.setDate(trialEndDate.getDate() + 30);
-
-        user = new User({
-          email: cleanEmail,
-          name: cleanEmail.split("@")[0] || "User",
-          password: hashedPassword,
-          storePassword: hashedPassword,
-          role: role || "admin",
-          subscriptionStatus: "active",
-          subscriptionPlan: "trial",
-          subscriptionAmount: 0,
-          subscriptionStartDate,
-          subscriptionEndDate: trialEndDate,
-          trialEndDate
-        });
-        await user.save();
-      } else {
-        return res.status(400).json({ success: false, message: "Invalid email or password" });
-      }
+      return res.status(400).json({ success: false, message: "Invalid email or password" });
     }
 
     let validPass = false;
@@ -426,26 +521,8 @@ app.post("/api/signin", async (req, res) => {
       }
     }
 
-    // SAFE DEBUG LOGGING (Never log actual password or hash)
-    console.log("🔐 [SIGNIN DEBUG]", {
-      email: cleanEmail,
-      requestedRole: role || null,
-      hasPassword: !!user.password,
-      hasStorePassword: !!user.storePassword,
-      isAdminPass,
-      isStorePass,
-      authenticatedRole
-    });
-
     if (!validPass) {
-      if (isDevOrInMemory) {
-        console.log(`🔑 Updating password for user: ${cleanEmail}`);
-        user.password = await bcrypt.hash(password, 10);
-        await user.save();
-        validPass = true;
-      } else {
-        return res.status(400).json({ success: false, message: "Invalid email or password" });
-      }
+      return res.status(400).json({ success: false, message: "Invalid email or password" });
     }
 
     const secret = process.env.JWT_SECRET || JWT_SECRET;
@@ -516,8 +593,10 @@ app.post("/api/forgot-password", async (req, res) => {
     const appUrl = process.env.APP_URL || "http://localhost:5173";
     const resetUrl = `${appUrl}/reset-password?token=${resetToken}`;
 
-    // Send email
-    await sendResetEmail(user.email, resetUrl);
+    // Send email asynchronously without blocking HTTP response
+    sendResetEmail(user.email, resetUrl).catch(err => {
+      console.error("Async email dispatch error:", err.message);
+    });
 
     res.json(genericResponse);
   } catch (error) {
@@ -787,7 +866,7 @@ app.post("/api/create-order", async (req, res) => {
 
     const selectedPlan = subscriptionPlans[plan];
 
-    if (process.env.DEV_MODE === "true") {
+    if (isDevModeAllowed()) {
       return res.json({
         orderId: `dev_order_${Date.now()}`,
         amount: selectedPlan.totalAmount * 100, // Convert to paise for consistency
@@ -919,7 +998,7 @@ app.post("/api/verify-payment", async (req, res) => {
     // lifetime → subscriptionEndDate stays null (no expiry)
 
     // Dev Mode Check
-    const isDevOrder = process.env.DEV_MODE === "true" || razorpay_order_id?.startsWith("dev_order_");
+    const isDevOrder = isDevModeAllowed() && (process.env.DEV_MODE === "true" || razorpay_order_id?.startsWith("dev_order_"));
     const paymentIdToCheck = razorpay_payment_id || (isDevOrder ? `dev_payment_${Date.now()}` : undefined);
     const orderIdToCheck = razorpay_order_id || `dev_order_${Date.now()}`;
 
@@ -1082,8 +1161,7 @@ app.post("/api/upgrade-subscription", authenticateUser, async (req, res) => {
     // lifetime → subscriptionEndDate stays null (no expiry)
 
     // Dev Mode Check
-    // Dev Mode Check
-    const isDevOrder = process.env.DEV_MODE === "true" || razorpay_order_id?.startsWith("dev_order_");
+    const isDevOrder = isDevModeAllowed() && (process.env.DEV_MODE === "true" || razorpay_order_id?.startsWith("dev_order_"));
     const paymentIdToCheck = razorpay_payment_id || (isDevOrder ? `dev_payment_${Date.now()}` : undefined);
     const orderIdToCheck = razorpay_order_id || `dev_order_${Date.now()}`;
     // Duplicate/Replay check
@@ -1288,7 +1366,7 @@ app.post("/api/webhooks/razorpay", async (req, res) => {
       .digest('hex');
 
     // For testing/fallback in local env where stringifying req.body might differ slightly, we check both signature validation and dev mode
-    if (expectedSignature !== signature && process.env.DEV_MODE !== "true") {
+    if (expectedSignature !== signature && !isDevModeAllowed()) {
       return res.status(400).json({ message: "Invalid webhook signature." });
     }
 
@@ -1521,7 +1599,32 @@ const startServer = async () => {
     for (const warning of geminiCfg.warnings) {
       console.warn(`⚠️  Gemini Config Warning: ${warning}`);
     }
+    if (process.send) {
+      process.send('ready');
+    }
   });
+
+  const gracefulShutdown = (signal) => {
+    console.log(`\n🛑 Received ${signal}. Starting graceful shutdown...`);
+    server.close(async () => {
+      console.log("🏽 HTTP server closed. Closing MongoDB connection...");
+      try {
+        await mongoose.connection.close(false);
+        console.log("🏽 MongoDB connection closed successfully.");
+      } catch (err) {
+        console.error("⚠️ Error closing MongoDB connection during shutdown:", err);
+      }
+      process.exit(0);
+    });
+
+    setTimeout(() => {
+      console.error("⚠️ Forcefully shutting down after 10s timeout.");
+      process.exit(1);
+    }, 10000).unref();
+  };
+
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
