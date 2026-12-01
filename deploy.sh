@@ -33,7 +33,7 @@ RAZORPAY_KEY_SECRET=IkgmVjTFl76wpRfpni8TBnLR
 OPENROUTER_API_KEY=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
 APP_URL=https://software.saaiss.in
 GEMINI_API_KEY=${GEMINI_API_KEY:-}
-GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
+GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
 EOF
   echo "✅ backend/.env created"
 else
@@ -43,7 +43,7 @@ else
     echo "✅ Appended GEMINI_API_KEY to backend/.env"
   fi
   if ! grep -q "^GEMINI_MODEL=" backend/.env; then
-    echo "GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}" >> backend/.env
+    echo "GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}" >> backend/.env
   fi
 fi
 

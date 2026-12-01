@@ -19,6 +19,7 @@ try {
 import Plan from "./models/Plan.js";
 import Subscription from "./models/Subscription.js";
 import { authenticateUser, checkSubscription, checkModuleAccess } from "./utils/authMiddleware.js";
+import { validateGeminiConfig } from "./utils/geminiClient.js";
 import { sendResetEmail } from "./utils/emailService.js";
 import crypto from "crypto";
 
@@ -1513,6 +1514,13 @@ const startServer = async () => {
     console.log(`🚀 Financial Backend running on http://${HOST}:${PORT}`);
     console.log(`🌐 Production URL: https://software.saaiss.in`);
     console.log(`❤️  Health check: http://localhost:${PORT}/api/health`);
+    const geminiCfg = validateGeminiConfig();
+    console.log(
+      `🤖 Gemini Config: configured=${geminiCfg.configured} key=${geminiCfg.keyPreview} model=${geminiCfg.configuredModel} apiVersion=${geminiCfg.apiVersion}`
+    );
+    for (const warning of geminiCfg.warnings) {
+      console.warn(`⚠️  Gemini Config Warning: ${warning}`);
+    }
   });
 
   server.on('error', (err) => {

@@ -32,7 +32,9 @@ import {
   RefreshCw,
   Lock,
   Check,
-  Zap
+  Zap,
+  AlertCircle,
+  RotateCcw
 } from "lucide-react";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -43,7 +45,14 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
 import { API_ENDPOINTS, API_BASE_URL, apiRequest } from "@/lib/api";
 import { isTrialExpired } from "@/lib/trial";
-import { callGemini, SUGGESTED_PROMPTS } from "@/lib/gemini";
+import {
+  callGeminiDetailed,
+  checkAiHealth,
+  CfoApiError,
+  SUGGESTED_PROMPTS,
+  type AiHealthStatus,
+  type ChatMessage,
+} from "@/lib/gemini";
 
 // --- Types & Data ---
 
@@ -72,13 +81,6 @@ type DashboardModule = {
   output: string;
   icon: React.ElementType;
   path: string;
-};
-
-type ChatMessage = {
-  id: string;
-  role: "user" | "ai";
-  content: string;
-  timestamp: Date;
 };
 
 const dashboardModules: DashboardModule[] = [
@@ -291,11 +293,41 @@ const Dashboard = () => {
   // AI Chat States
   const [isAiChatOpen, setIsAiChatOpen] = useState(false);
   const [chatInput, setChatInput] = useState("");
+  const [isSendingAiMessage, setIsSendingAiMessage] = useState(false);
+  const [aiHealth, setAiHealth] = useState<AiHealthStatus>({
+    connected: false,
+    status: "checking",
+    model: null,
+    durationMs: null,
+    httpStatus: null,
+    code: null,
+    error: null,
+    timestamp: null,
+  });
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
     { id: "1", role: "ai", content: "Hello! I'm your **AI CFO**, connected to your live accounting database.\n\nI can answer questions about:\n- 📊 Revenue, Expenses & Net Profit\n- 🧾 Invoices & Accounts Receivable\n- 🏷️ GST & Tax Analysis\n- 📦 Inventory & Stock\n- 👥 Payroll & HR\n- 📋 Balance Sheet & Ratios\n- 💰 Cash Flow\n\nTry asking: *\"What is my net profit this month?\"*", timestamp: new Date() }
   ]);
   const [chatViewMode, setChatViewMode] = useState<"chat" | "history">("chat");
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const isCheckingHealthRef = useRef(false);
+
+  const refreshAiHealth = async () => {
+    if (isCheckingHealthRef.current) return;
+    isCheckingHealthRef.current = true;
+    setAiHealth((prev) => ({ ...prev, status: "checking" }));
+    try {
+      const status = await checkAiHealth();
+      setAiHealth(status);
+    } finally {
+      isCheckingHealthRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (isAiChatOpen) {
+      refreshAiHealth();
+    }
+  }, [isAiChatOpen]);
 
   // Auto-scroll chat to bottom
   useEffect(() => {
@@ -974,34 +1006,131 @@ const Dashboard = () => {
     });
   };
 
+  const submitAiQuestion = async (userText: string, options?: { reuseLastUserMessage?: boolean; replaceMessageId?: string }) => {
+    const trimmed = userText.trim();
+    if (!trimmed || isSendingAiMessage) return;
+
+    const aiPlaceholderId = options?.replaceMessageId || (Date.now() + 1).toString();
+    const newUserMsg: ChatMessage = {
+      id: Date.now().toString(),
+      role: "user",
+      content: trimmed,
+      timestamp: new Date(),
+    };
+    const newAiMsgPlaceholder: ChatMessage = {
+      id: aiPlaceholderId,
+      role: "ai",
+      content: "Thinking...",
+      timestamp: new Date(),
+    };
+
+    let historyForRequest: ChatMessage[] = [];
+    if (options?.reuseLastUserMessage) {
+      historyForRequest = chatMessages.filter((m) => m.id !== aiPlaceholderId && !m.isError);
+      setChatMessages((prev) =>
+        prev.map((msg) => (msg.id === aiPlaceholderId ? newAiMsgPlaceholder : msg))
+      );
+    } else {
+      historyForRequest = [...chatMessages.filter((m) => !m.isError), newUserMsg];
+      setChatMessages((prev) => [...prev, newUserMsg, newAiMsgPlaceholder]);
+      setChatInput("");
+      try {
+        await apiRequest(API_ENDPOINTS.AI_CHAT_MESSAGE, {
+          method: "POST",
+          body: JSON.stringify({ role: "user", content: trimmed }),
+        });
+      } catch {
+        // Non-blocking history persistence
+      }
+    }
+
+    setIsSendingAiMessage(true);
+    try {
+      const result = await callGeminiDetailed(historyForRequest, selectedPeriod);
+      const replyText = result.reply?.trim();
+      if (!replyText) {
+        throw new CfoApiError({
+          message: "The AI CFO returned an empty response. Please retry.",
+          status: 502,
+          code: "EMPTY_RESPONSE",
+          retryable: true,
+        });
+      }
+
+      try {
+        await apiRequest(API_ENDPOINTS.AI_CHAT_MESSAGE, {
+          method: "POST",
+          body: JSON.stringify({ role: "ai", content: replyText }),
+        });
+      } catch {
+        // Non-blocking history persistence
+      }
+
+      setChatMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === aiPlaceholderId
+            ? {
+                ...msg,
+                content: replyText,
+                timestamp: new Date(),
+                isError: false,
+                model: result.model,
+                requestId: result.requestId,
+                sourceBreakdown: result.sourceBreakdown || null,
+              }
+            : msg
+        )
+      );
+      setAiHealth((prev) => ({
+        ...prev,
+        connected: true,
+        status: "connected",
+        authentication: "valid",
+        model: result.model || prev.model,
+        error: null,
+      }));
+    } catch (error: unknown) {
+      const cfoErr = error instanceof CfoApiError ? error : null;
+      const errMessage =
+        cfoErr?.message ||
+        (error instanceof Error ? error.message : "Unable to reach the AI CFO service. Please try again.");
+
+      setChatMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === aiPlaceholderId
+            ? {
+                ...msg,
+                content: errMessage,
+                timestamp: new Date(),
+                isError: true,
+                retryable: cfoErr ? cfoErr.retryable : true,
+                retryPrompt: trimmed,
+                errorCode: cfoErr?.code,
+                requestId: cfoErr?.requestId,
+              }
+            : msg
+        )
+      );
+      if (cfoErr && [401, 403, 404, 503].includes(cfoErr.status)) {
+        setAiHealth((prev) => ({
+          ...prev,
+          connected: false,
+          status: "disconnected",
+          authentication: cfoErr.status === 401 || cfoErr.status === 403 ? "invalid" : prev.authentication,
+          httpStatus: cfoErr.status,
+          code: cfoErr.code,
+          error: errMessage,
+        }));
+      }
+    } finally {
+      setIsSendingAiMessage(false);
+    }
+  };
+
   const handleChatSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!chatInput.trim()) return;
-
-    const userText = chatInput.trim();
-    const newUserMsg: ChatMessage = { id: Date.now().toString(), role: "user", content: userText, timestamp: new Date() };
-    const aiPlaceholderId = (Date.now() + 1).toString();
-    const newAiMsgPlaceholder: ChatMessage = { id: aiPlaceholderId, role: "ai", content: "Thinking...", timestamp: new Date() };
-
-    setChatMessages((prev) => [...prev, newUserMsg, newAiMsgPlaceholder]);
-    setChatInput("");
-
-    try { await apiRequest(API_ENDPOINTS.AI_CHAT_MESSAGE, { method: "POST", body: JSON.stringify({ role: "user", content: userText }) }); } catch (dbErr) { }
-
-    try {
-      const currentHistory = [...chatMessages, newUserMsg];
-      const replyText = await callGemini(currentHistory, selectedPeriod);
-
-      try { await apiRequest(API_ENDPOINTS.AI_CHAT_MESSAGE, { method: "POST", body: JSON.stringify({ role: "ai", content: replyText }) }); } catch (dbErr) { }
-
-      setChatMessages((prev) => 
-        prev.map(msg => msg.id === aiPlaceholderId ? { ...msg, content: replyText, timestamp: new Date() } : msg)
-      );
-    } catch (error: any) {
-      setChatMessages((prev) => 
-        prev.map(msg => msg.id === aiPlaceholderId ? { ...msg, content: error?.message || "I could not retrieve live financial data. Please try again.", timestamp: new Date() } : msg)
-      );
-    }
+    if (!chatInput.trim() || isSendingAiMessage) return;
+    await submitAiQuestion(chatInput);
   };
 
   const handleSaveSellerSetup = async (e?: React.FormEvent) => {
@@ -2042,12 +2171,39 @@ const Dashboard = () => {
              </div>
              <div>
                 <h3 className="font-bold text-[15px] leading-tight tracking-tight">SHREE ANDAL AI</h3>
-                <p className="text-[11px] text-[#d6e8ff] flex items-center gap-1.5 mt-0.5 font-medium">
-                  <span className="w-2 h-2 rounded-full bg-[#00e676] shadow-[0_0_8px_rgba(0,230,118,0.9)]"></span> Online · AI CFO
+                <p
+                  className="text-[11px] text-[#d6e8ff] flex items-center gap-1.5 mt-0.5 font-medium"
+                  title={aiHealth.error || (aiHealth.model ? `Model: ${aiHealth.model}` : "Checking AI connection")}
+                >
+                  {aiHealth.status === "checking" ? (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-amber-300 animate-pulse"></span>
+                      Checking AI CFO...
+                    </>
+                  ) : aiHealth.connected ? (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-[#00e676] shadow-[0_0_8px_rgba(0,230,118,0.9)]"></span>
+                      Online · {aiHealth.model || "AI CFO"}
+                    </>
+                  ) : (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-[#ff5252] shadow-[0_0_8px_rgba(255,82,82,0.9)]"></span>
+                      Disconnected ({aiHealth.httpStatus || "Offline"})
+                    </>
+                  )}
                 </p>
              </div>
           </div>
           <div className="flex items-center gap-1.5">
+            <button
+              onClick={refreshAiHealth}
+              disabled={aiHealth.status === "checking"}
+              title="Verify AI connection"
+              aria-label="Verify AI connection"
+              className="w-9 h-9 bg-white/15 hover:bg-white/30 border border-white/30 rounded-full flex items-center justify-center transition-all shadow-[inset_0_1px_1px_rgba(255,255,255,0.4)] disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${aiHealth.status === "checking" ? "animate-spin" : ""}`} />
+            </button>
             <button 
               onClick={() => setChatViewMode(prev => prev === "chat" ? "history" : "chat")} 
               title={chatViewMode === "chat" ? "View history" : "Back to chat"}
@@ -2067,6 +2223,20 @@ const Dashboard = () => {
 
         {chatViewMode === "chat" ? (
           <>
+            {aiHealth.status === "disconnected" && aiHealth.error && (
+              <div className="relative z-10 mx-2.5 mt-2 px-3.5 py-2 rounded-[16px] bg-red-50/90 border border-red-200 text-red-700 text-[11px] flex items-start gap-2 shadow-sm shrink-0">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-500" />
+                <div className="flex-1 leading-snug">{aiHealth.error}</div>
+                <button
+                  type="button"
+                  onClick={refreshAiHealth}
+                  className="shrink-0 inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white border border-red-200 hover:bg-red-100 text-red-700 transition-colors"
+                >
+                  <RefreshCw className="w-2.5 h-2.5" />
+                  Retry
+                </button>
+              </div>
+            )}
             {/* Chat Messages Area */}
             <div ref={chatScrollRef} className="relative z-10 flex-1 overflow-y-auto p-4 space-y-3.5 bg-transparent">
               {chatMessages.map((msg) => (
@@ -2075,6 +2245,8 @@ const Dashboard = () => {
                     className={`max-w-[90%] px-4 py-3 text-[13px] leading-[1.6] ${
                       msg.role === 'user'
                         ? 'rounded-[24px] rounded-br-[8px] bg-gradient-to-br from-[#006aff]/90 via-[#1a75ff]/85 to-[#0052cc]/90 backdrop-blur-xl text-white border border-white/45 shadow-[0_8px_20px_rgba(0,106,255,0.24),inset_0_1.5px_1.5px_rgba(255,255,255,0.5)]'
+                        : msg.isError
+                        ? 'rounded-[24px] rounded-bl-[8px] bg-red-50/95 backdrop-blur-2xl border border-red-200 text-red-800 shadow-[0_8px_24px_rgba(220,38,38,0.08)]'
                         : 'rounded-[24px] rounded-bl-[8px] bg-gradient-to-br from-white/90 via-[#f2f7ff]/85 to-[#e6f0ff]/80 backdrop-blur-2xl border border-white text-slate-800 shadow-[0_8px_24px_rgba(0,85,255,0.08),inset_0_1.5px_2px_rgba(255,255,255,1)]'
                     }`}
                   >
@@ -2083,32 +2255,66 @@ const Dashboard = () => {
                         <span className="inline-block w-1.5 h-1.5 bg-[#006aff] rounded-full animate-bounce [animation-delay:0ms]"></span>
                         <span className="inline-block w-1.5 h-1.5 bg-[#006aff] rounded-full animate-bounce [animation-delay:150ms]"></span>
                         <span className="inline-block w-1.5 h-1.5 bg-[#006aff] rounded-full animate-bounce [animation-delay:300ms]"></span>
+                        <span className="ml-1 text-[11px] not-italic">Analyzing verified ledger...</span>
                       </span>
+                    ) : msg.isError ? (
+                      <div className="space-y-2">
+                        <div className="flex items-start gap-2">
+                          <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                          <span>{msg.content}</span>
+                        </div>
+                        {msg.retryPrompt && (
+                          <button
+                            type="button"
+                            disabled={isSendingAiMessage}
+                            onClick={() => submitAiQuestion(msg.retryPrompt!, { reuseLastUserMessage: true, replaceMessageId: msg.id })}
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-red-200 text-red-700 hover:bg-red-100/70 text-[11px] font-semibold transition-colors disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            Retry
+                          </button>
+                        )}
+                      </div>
                     ) : msg.role === 'ai' ? (
+                      <>
                       <div
                         className="ai-message-content"
                         dangerouslySetInnerHTML={{
                           __html: msg.content
                             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-                            .replace(/^### (.+)\$/gm, '<h4 class="text-[12px] font-bold text-[#111] mt-2.5 mb-1 uppercase tracking-wide">\$1</h4>')
-                            .replace(/^## (.+)\$/gm, '<h3 class="text-[13px] font-bold text-[#111] mt-3 mb-1">\$1</h3>')
-                            .replace(/^# (.+)\$/gm, '<h2 class="text-[14px] font-bold text-[#111] mt-3 mb-1.5">\$1</h2>')
-                            .replace(/\*\*(.+?)\*\*/g, '<strong class="font-bold text-[#111]">\$1</strong>')
-                            .replace(/\*(.+?)\*/g, '<em>\$1</em>')
-                            .replace(/`(.+?)`/g, '<code class="bg-blue-100/70 text-[#0052cc] px-1.5 py-0.5 rounded-md text-[11px] font-mono">\$1</code>')
-                            .replace(/^- (.+)\$/gm, '<div class="flex items-start gap-1.5 my-0.5"><span class="text-[#006aff] mt-0.5 shrink-0">•</span><span>\$1</span></div>')
-                            .replace(/^(\d+)\. (.+)\$/gm, '<div class="flex items-start gap-1.5 my-0.5"><span class="text-[#006aff] font-bold shrink-0">\$1.</span><span>\$2</span></div>')
-                            .replace(/^---\$/gm, '<hr class="border-blue-200/50 my-2" />')
+                            .replace(/^### (.+)$/gm, '<h4 class="text-[12px] font-bold text-[#111] mt-2.5 mb-1 uppercase tracking-wide">$1</h4>')
+                            .replace(/^## (.+)$/gm, '<h3 class="text-[13px] font-bold text-[#111] mt-3 mb-1">$1</h3>')
+                            .replace(/^# (.+)$/gm, '<h2 class="text-[14px] font-bold text-[#111] mt-3 mb-1.5">$1</h2>')
+                            .replace(/\*\*(.+?)\*\*/g, '<strong class="font-bold text-[#111]">$1</strong>')
+                            .replace(/\*(.+?)\*/g, '<em>$1</em>')
+                            .replace(/`(.+?)`/g, '<code class="bg-blue-100/70 text-[#0052cc] px-1.5 py-0.5 rounded-md text-[11px] font-mono">$1</code>')
+                            .replace(/^- (.+)$/gm, '<div class="flex items-start gap-1.5 my-0.5"><span class="text-[#006aff] mt-0.5 shrink-0">•</span><span>$1</span></div>')
+                            .replace(/^(\d+)\. (.+)$/gm, '<div class="flex items-start gap-1.5 my-0.5"><span class="text-[#006aff] font-bold shrink-0">$1.</span><span>$2</span></div>')
+                            .replace(/^---$/gm, '<hr class="border-blue-200/50 my-2" />')
                             .replace(/\n{2,}/g, '</p><p class="mt-1.5">')
                             .replace(/\n/g, '<br/>')
                         }}
                       />
+                      {msg.sourceBreakdown?.sources && msg.sourceBreakdown.sources.length > 0 && (
+                        <div className="mt-2.5 pt-2 border-t border-slate-200/70 text-[10px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="font-semibold text-[#0055d4]">Verified</span>
+                          {msg.sourceBreakdown.reportingDate && (
+                            <span>· {msg.sourceBreakdown.reportingDate}</span>
+                          )}
+                          <span>· {msg.sourceBreakdown.currency || "INR"}</span>
+                          <span>
+                            · Tools: {Array.from(new Set(msg.sourceBreakdown.sources.map((s) => s.tool))).join(", ")}
+                          </span>
+                        </div>
+                      )}
+                      </>
                     ) : (
                       <span>{msg.content}</span>
                     )}
                   </div>
                   <span className="text-[10px] text-slate-500 font-medium mt-1 px-1.5">
                     {msg.role === 'ai' ? '🤖 AI CFO · ' : ''}{msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {msg.requestId ? ` · #${msg.requestId.slice(0, 8)}` : ''}
                   </span>
                 </div>
               ))}
@@ -2123,14 +2329,9 @@ const Dashboard = () => {
                     {SUGGESTED_PROMPTS.slice(0, 6).map((prompt, i) => (
                       <button
                         key={i}
-                        onClick={() => {
-                          setChatInput(prompt);
-                          setTimeout(() => {
-                            const form = document.getElementById('ai-chat-form') as HTMLFormElement;
-                            if (form) form.requestSubmit();
-                          }, 50);
-                        }}
-                        className="text-left text-[12px] font-medium text-[#0055d4] bg-gradient-to-r from-white/85 to-[#edf5ff]/85 backdrop-blur-md border border-white hover:from-white hover:to-white rounded-[16px] px-3.5 py-2.5 shadow-[0_4px_12px_rgba(0,106,255,0.06),inset_0_1px_1px_rgba(255,255,255,1)] hover:shadow-[0_6px_16px_rgba(0,106,255,0.12)] transition-all"
+                        disabled={isSendingAiMessage}
+                        onClick={() => submitAiQuestion(prompt)}
+                        className="text-left text-[12px] font-medium text-[#0055d4] bg-gradient-to-r from-white/85 to-[#edf5ff]/85 backdrop-blur-md border border-white hover:from-white hover:to-white rounded-[16px] px-3.5 py-2.5 shadow-[0_4px_12px_rgba(0,106,255,0.06),inset_0_1px_1px_rgba(255,255,255,1)] hover:shadow-[0_6px_16px_rgba(0,106,255,0.12)] transition-all disabled:opacity-50"
                       >
                         {prompt}
                       </button>
@@ -2149,14 +2350,15 @@ const Dashboard = () => {
                 <input
                   type="text"
                   value={chatInput}
+                  disabled={isSendingAiMessage}
                   onChange={(e) => setChatInput(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleChatSubmit(); } }}
-                  placeholder="Ask your AI CFO anything..."
-                  className="flex-1 pl-4 pr-2 py-3 bg-transparent text-[13px] text-slate-800 focus:outline-none placeholder:text-slate-400 rounded-l-[20px]"
+                  placeholder={isSendingAiMessage ? "Waiting for AI CFO response..." : "Ask your AI CFO anything..."}
+                  className="flex-1 pl-4 pr-2 py-3 bg-transparent text-[13px] text-slate-800 focus:outline-none placeholder:text-slate-400 rounded-l-[20px] disabled:opacity-60"
                 />
                 <button
                   type="submit"
-                  disabled={!chatInput.trim()}
+                  disabled={!chatInput.trim() || isSendingAiMessage}
                   className="m-1.5 w-9 h-9 rounded-[14px] bg-gradient-to-br from-[#006aff] to-[#0051c4] text-white flex items-center justify-center hover:brightness-110 disabled:opacity-40 transition-all shrink-0 shadow-[0_4px_12px_rgba(0,106,255,0.3),inset_0_1px_1px_rgba(255,255,255,0.5)]"
                 >
                   <Send className="w-3.5 h-3.5" />

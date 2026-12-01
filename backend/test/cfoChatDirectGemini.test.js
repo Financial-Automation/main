@@ -4,7 +4,7 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
 import express from "express";
-import aiRoutes, { getGenAI } from "../routes/aiRoutes.js";
+import aiRoutes, { setGeminiClientOverride } from "../routes/aiRoutes.js";
 import User from "../models/User.js";
 import Invoice from "../models/Invoice.js";
 import { getPurchaseInvoiceModel } from "../utils/financialTools.js";
@@ -18,10 +18,8 @@ const testUserId = new mongoose.Types.ObjectId();
 
 test.before(async () => {
   mongod = await MongoMemoryServer.create();
-  const uri = mongod.getUri();
-  await mongoose.connect(uri);
+  await mongoose.connect(mongod.getUri());
 
-  // Seed test user
   await User.create({
     _id: testUserId,
     email: "cfo_test@saaiss.in",
@@ -33,9 +31,8 @@ test.before(async () => {
   });
 
   const now = new Date();
-  const thisMonthDate = new Date(now.getFullYear(), now.getMonth(), 10);
+  const thisMonthDate = new Date(now.getFullYear(), now.getMonth(), Math.min(now.getDate(), 10));
 
-  // Seed Invoice
   await Invoice.create({
     userId: testUserId,
     businessName: "SaaISS Enterprise",
@@ -51,7 +48,6 @@ test.before(async () => {
     paymentStatus: "partial",
   });
 
-  // Seed Purchase
   const PurchaseInvoice = getPurchaseInvoiceModel();
   await PurchaseInvoice.create({
     userId: testUserId,
@@ -83,18 +79,26 @@ test.before(async () => {
 });
 
 test.after(async () => {
+  setGeminiClientOverride(null);
   if (server) await new Promise((res) => server.close(res));
   await mongoose.disconnect();
   if (mongod) await mongod.stop();
 });
 
 test("Direct Gemini LLM Test 1: General question gets direct, intelligent response", async () => {
+  setGeminiClientOverride({
+    interactions: {
+      create: async () => ({
+        status: "completed",
+        output_text: "Working capital is Current Assets minus Current Liabilities, measuring short-term liquidity.",
+        steps: [{ type: "model_output", content: [{ type: "text", text: "Working capital is Current Assets minus Current Liabilities, measuring short-term liquidity." }] }],
+      }),
+    },
+  });
+
   const res = await fetch(`http://127.0.0.1:${serverPort}/api/ai/cfo-chat`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${authToken}`,
-    },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
     body: JSON.stringify({
       history: [{ role: "user", content: "What is working capital and why is it important for a business?" }],
       period: "this-month",
@@ -104,18 +108,38 @@ test("Direct Gemini LLM Test 1: General question gets direct, intelligent respon
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.equal(data.success, true);
-  assert.ok(data.reply, "Must return reply");
-  assert.match(data.reply, /working capital/i, "Reply must directly address working capital");
-  assert.doesNotMatch(data.reply, /I can currently retrieve payables, receivables/i, "Must not return canned refusal");
+  assert.match(data.reply, /working capital/i);
 });
 
-test("Direct Gemini LLM Test 2: Financial query cites exact live business numbers", async () => {
+test("Direct Gemini LLM Test 2: Financial query executes tool calling and cites exact live payables (₹15,000.00)", async () => {
+  let turn = 0;
+  setGeminiClientOverride({
+    interactions: {
+      create: async ({ input }) => {
+        turn += 1;
+        if (turn === 1) {
+          return {
+            status: "requires_action",
+            steps: [
+              { type: "function_call", id: "fc_payables_1", name: "get_accounts_payable", arguments: { period: "this-month" } },
+            ],
+          };
+        }
+        const toolMsg = input.find((s) => s.type === "function_result");
+        const parsed = JSON.parse(toolMsg.result);
+        const amt = parsed.data.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 });
+        return {
+          status: "completed",
+          output_text: `Your verified Total Payables for this month are **₹${amt}** across ${parsed.data.outstandingInvoiceCount} open bill (Vendor X).`,
+          steps: [{ type: "model_output", content: [{ type: "text", text: `Your verified Total Payables for this month are **₹${amt}** across ${parsed.data.outstandingInvoiceCount} open bill (Vendor X).` }] }],
+        };
+      },
+    },
+  });
+
   const res = await fetch(`http://127.0.0.1:${serverPort}/api/ai/cfo-chat`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${authToken}`,
-    },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
     body: JSON.stringify({
       history: [{ role: "user", content: "What is my Total Payables this month?" }],
       period: "this-month",
@@ -125,17 +149,24 @@ test("Direct Gemini LLM Test 2: Financial query cites exact live business number
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.equal(data.success, true);
-  assert.ok(data.reply, "Must return reply");
-  assert.match(data.reply, /15,000|payables/i, "Must accurately reference the live payables");
+  assert.match(data.reply, /15,000/);
+  assert.equal(data.toolsExecuted[0].name, "get_accounts_payable");
 });
 
 test("Direct Gemini LLM Test 3: Application workflow returns clear steps", async () => {
+  setGeminiClientOverride({
+    interactions: {
+      create: async () => ({
+        status: "completed",
+        output_text: "To create a sales invoice in SaaISS: 1. Open Invoices -> Create Invoice. 2. Select customer and line items. 3. Save and finalize.",
+        steps: [{ type: "model_output", content: [{ type: "text", text: "To create a sales invoice in SaaISS: 1. Open Invoices -> Create Invoice. 2. Select customer and line items. 3. Save and finalize." }] }],
+      }),
+    },
+  });
+
   const res = await fetch(`http://127.0.0.1:${serverPort}/api/ai/cfo-chat`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${authToken}`,
-    },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
     body: JSON.stringify({
       history: [{ role: "user", content: "How do I create a sales invoice in the system?" }],
       period: "this-month",
@@ -145,6 +176,33 @@ test("Direct Gemini LLM Test 3: Application workflow returns clear steps", async
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.equal(data.success, true);
-  assert.ok(data.reply, "Must return reply");
-  assert.match(data.reply, /invoice|sales|customer/i, "Must explain invoice creation workflow");
+  assert.match(data.reply, /invoice|sales|customer/i);
+});
+
+test("Direct Gemini LLM Test 4: When Gemini returns 401 auth failure, endpoint never returns a fake CFO answer", async () => {
+  setGeminiClientOverride({
+    interactions: {
+      create: async () => {
+        const err = new Error("401 Unauthorized");
+        err.status = 401;
+        err.body = JSON.stringify({ error: { code: 401, message: "The bound service account is deleted or disabled.", details: [{ reason: "ACCOUNT_STATE_INVALID" }] } });
+        throw err;
+      },
+    },
+  });
+
+  const res = await fetch(`http://127.0.0.1:${serverPort}/api/ai/cfo-chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+    body: JSON.stringify({
+      history: [{ role: "user", content: "What is my net profit?" }],
+      period: "this-month",
+    }),
+  });
+
+  assert.equal(res.status, 401);
+  const data = await res.json();
+  assert.equal(data.success, false);
+  assert.equal(data.code, "GEMINI_AUTH_ERROR");
+  assert.equal(data.reply, undefined);
 });

@@ -5,6 +5,7 @@ import {
   resolveDateRange,
   getOutstandingBalance,
   isOpenInvoice,
+  getPurchaseInvoiceModel,
   getDashboardSummary,
   getTotalPayables,
   getTotalReceivables,
@@ -22,9 +23,17 @@ import {
   getFraudDetectionData,
   getCivilProjectsData,
   getChartOfAccountsData,
+  getTrialBalance,
+  getCustomerPaymentHistory,
+  getVendorPaymentHistory,
+  getCustomerDetails,
+  getVendorDetails,
+  getCashAndBankBalances,
+  compareFinancialPeriods,
+  getOverdueInvoices,
+  getUserScope,
 } from "./financialTools.js";
 import BookkeepingEntry from "../models/BookkeepingEntry.js";
-import { getUserScope } from "./financialTools.js";
 import { searchApplicationKnowledge, formatKnowledgeAnswer } from "./applicationKnowledge.js";
 import { retrieveKnowledge, formatQaAnswer } from "./qaRetrievalEngine.js";
 
@@ -262,9 +271,28 @@ export const recognizeFinancialIntent = (question, previousIntent = null, histor
     return "civil_projects";
   }
 
-  // 16. Chart of Accounts & General Ledger
+  // 16. Chart of Accounts & General Ledger / Trial Balance
+  if (/\btrial balance\b/.test(text)) {
+    return "trial_balance";
+  }
   if (/\b(chart of accounts|general ledger|ledger accounts?)\b/.test(text)) {
     return "chart_of_accounts";
+  }
+
+  // 16b. Payment History & Top Customers
+  if (/\b(customer payment history|payments? received|customer payments?)\b/.test(text)) {
+    return "customer_payment_history";
+  }
+  if (/\b(vendor payment history|supplier payment history|payments? (made|paid) to (vendors?|suppliers?))\b/.test(text)) {
+    return "vendor_payment_history";
+  }
+  if (/\b(top.*customers? by revenue|best customers?|customer revenue)\b/.test(text)) {
+    return "customer_details";
+  }
+
+  // 16c. Period comparison ("compare this month with last month")
+  if (/\bcompare\b.*\b(this month|last month|quarter|year)\b/.test(text)) {
+    return "period_comparison";
   }
 
   // 17. Bookkeeping Entries
@@ -710,6 +738,52 @@ export const queryFinancialTool = async ({
       return {
         tool: "chart_of_accounts",
         metric: "chart_of_accounts",
+        ...data,
+      };
+    }
+
+    case "trial_balance": {
+      const data = await getTrialBalance({ userId, period: requestedPeriod });
+      return {
+        tool: "trial_balance",
+        metric: "trial_balance",
+        ...data,
+      };
+    }
+
+    case "customer_payment_history": {
+      const data = await getCustomerPaymentHistory({ userId, period: requestedPeriod });
+      return {
+        tool: "customer_payment_history",
+        metric: "customer_payment_history",
+        ...data,
+      };
+    }
+
+    case "vendor_payment_history": {
+      const data = await getVendorPaymentHistory({ userId, period: requestedPeriod });
+      return {
+        tool: "vendor_payment_history",
+        metric: "vendor_payment_history",
+        ...data,
+      };
+    }
+
+    case "customer_details": {
+      const data = await getCustomerDetails({ userId, period: requestedPeriod });
+      return {
+        tool: "customer_details",
+        metric: "customer_details",
+        ...data,
+      };
+    }
+
+    case "period_comparison": {
+      const { currentPeriod, comparePeriod } = extractComparisonPeriods(question, requestedPeriod);
+      const data = await compareFinancialPeriods({ userId, currentPeriod, comparePeriod });
+      return {
+        tool: "compare_financial_periods",
+        metric: "compare_financial_periods",
         ...data,
       };
     }

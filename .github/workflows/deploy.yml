@@ -97,8 +97,10 @@ jobs:
           fi
 
           if [ -f backend/.env ]; then
-            if ! grep -q "^GEMINI_MODEL=" backend/.env; then
-              echo "GEMINI_MODEL=gemini-3.8-flash" >> backend/.env
+            if grep -q "^GEMINI_MODEL=" backend/.env; then
+              sed -i "s|^GEMINI_MODEL=.*|GEMINI_MODEL=gemini-3.5-flash-lite|" backend/.env
+            else
+              echo "GEMINI_MODEL=gemini-3.5-flash-lite" >> backend/.env
             fi
           fi
 
