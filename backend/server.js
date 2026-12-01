@@ -32,9 +32,22 @@ import { getFinanceMetrics, getLiveBalanceSheet, resolvePeriod } from "./utils/f
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-dotenv.config({ path: path.resolve(__dirname, ".env") });
+const backendEnvPath = path.resolve(__dirname, ".env");
+dotenv.config({ path: backendEnvPath });
 dotenv.config({ path: path.resolve(__dirname, "../.env") });
 dotenv.config();
+
+// Guard against blank PM2/shell overrides (e.g. GEMINI_API_KEY="") shadowing backend/.env
+if (process.env.NODE_ENV !== "test" && process.env.CI !== "true" && fs.existsSync(backendEnvPath)) {
+  try {
+    const parsedEnv = dotenv.parse(fs.readFileSync(backendEnvPath, "utf8"));
+    for (const key of ["GEMINI_API_KEY", "GEMINI_MODEL"]) {
+      if ((!process.env[key] || !String(process.env[key]).trim()) && parsedEnv[key]?.trim()) {
+        process.env[key] = parsedEnv[key].trim();
+      }
+    }
+  } catch {}
+}
 
 const resolveAppCommitSha = () => {
   try {
