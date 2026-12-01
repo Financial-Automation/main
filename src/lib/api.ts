@@ -61,9 +61,10 @@ export const apiRequest = async (
   endpoint: string,
   options: RequestInit = {}
 ): Promise<Response> => {
-  const defaultHeaders: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
+  const isFormDataBody = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const defaultHeaders: Record<string, string> = isFormDataBody
+    ? {}
+    : { 'Content-Type': 'application/json' };
 
   // Add authorization header if token exists
   const token = localStorage.getItem('token');

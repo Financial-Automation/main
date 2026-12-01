@@ -78,7 +78,7 @@ export const getConfiguredGeminiModels = (preferredModel = null) => {
   return [...new Set(candidates)];
 };
 
-export const createGeminiClient = ({ apiKey, clientFactory } = {}) => {
+export const createGeminiClient = ({ apiKey, apiVersion = GEMINI_API_VERSION, clientFactory } = {}) => {
   const resolvedKey = typeof apiKey === "string" ? apiKey.trim() : resolveGeminiApiKey();
   if (!resolvedKey) {
     const err = new Error("GEMINI_API_KEY is not configured in the backend environment.");
@@ -87,9 +87,9 @@ export const createGeminiClient = ({ apiKey, clientFactory } = {}) => {
     throw err;
   }
   if (typeof clientFactory === "function") {
-    return clientFactory(resolvedKey);
+    return clientFactory(resolvedKey, { apiVersion });
   }
-  return new GoogleGenAI({ apiKey: resolvedKey });
+  return new GoogleGenAI({ apiKey: resolvedKey, ...(apiVersion ? { apiVersion } : {}) });
 };
 
 const parseBodyJson = (body) => {
@@ -397,12 +397,13 @@ export const runGeminiInteraction = async ({
   baseDelayMs = 300,
   allowFunctionCalls = true,
   apiKey,
+  apiVersion = GEMINI_API_VERSION,
   client,
   clientFactory,
   requestId = crypto.randomUUID(),
 }) => {
   const resolvedKey = typeof apiKey === "string" ? apiKey.trim() : resolveGeminiApiKey();
-  const aiClient = client || createGeminiClient({ apiKey: resolvedKey, clientFactory });
+  const aiClient = client || createGeminiClient({ apiKey: resolvedKey, apiVersion, clientFactory });
   const modelsToTry = model ? [model] : getConfiguredGeminiModels();
 
   let lastError = null;
