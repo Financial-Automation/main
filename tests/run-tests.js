@@ -13,6 +13,7 @@ import { runFinancialRegression } from "./golden-flow/07_financial.test.js";
 import { runDataIsolationRegression } from "./golden-flow/08_data_isolation.test.js";
 import { runSubscriptionPlanRegression } from "./golden-flow/09_plan.test.js";
 import { runGoldenSmokeTest } from "./golden-flow/10_golden_smoke.test.js";
+import { runPurchaseDraftAndPaymentAuthRegression } from "./golden-flow/11_purchase_draft_and_payment_auth.test.js";
 
 async function getMongoMemoryServer() {
   try {
@@ -115,6 +116,7 @@ async function main() {
       await runFinancialRegression();
       await runDataIsolationRegression();
       await runSubscriptionPlanRegression();
+      await runPurchaseDraftAndPaymentAuthRegression();
     } else {
       // Run ALL tests
       await runAuthRegression();
@@ -126,6 +128,7 @@ async function main() {
       await runFinancialRegression();
       await runDataIsolationRegression();
       await runSubscriptionPlanRegression();
+      await runPurchaseDraftAndPaymentAuthRegression();
       await runGoldenSmokeTest();
     }
 

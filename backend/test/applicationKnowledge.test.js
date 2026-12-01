@@ -25,8 +25,8 @@ test.before(async () => {
   await mongoose.connect(uri);
 
   const now = new Date();
-  const currentMonthDate = new Date(now.getFullYear(), now.getMonth(), 10);
-  const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 10);
+  const currentMonthDate = new Date(now.getFullYear(), now.getMonth(), 10, 12, 0, 0);
+  const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 10, 12, 0, 0);
 
   // Seed Sales Invoices
   await Invoice.create([
@@ -36,7 +36,7 @@ test.before(async () => {
       customerName: "Client Alpha",
       invoiceNumber: "INV-AK-001",
       invoiceDate: currentMonthDate,
-      dueDate: new Date(now.getFullYear(), now.getMonth(), 25),
+      dueDate: new Date(now.getTime() + 10 * 86400000),
       items: [
         {
           productName: "Consulting Service",

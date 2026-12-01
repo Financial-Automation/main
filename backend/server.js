@@ -6,6 +6,8 @@ import jwt from "jsonwebtoken";
 import cors from "cors";
 import dotenv from "dotenv";
 import path from "path";
+import fs from "fs";
+import { execSync } from "child_process";
 import { fileURLToPath } from "url";
 import dns from "dns";
 import Razorpay from "razorpay";
@@ -32,6 +34,36 @@ const __dirname = path.dirname(__filename);
 dotenv.config({ path: path.resolve(__dirname, ".env") });
 dotenv.config({ path: path.resolve(__dirname, "../.env") });
 dotenv.config();
+
+const resolveAppCommitSha = () => {
+  try {
+    const shaFile = path.resolve(__dirname, "../.deploy-sha");
+    if (fs.existsSync(shaFile)) {
+      const fileSha = fs.readFileSync(shaFile, "utf8").trim();
+      if (fileSha) return fileSha;
+    }
+  } catch {
+    // Ignore file read errors
+  }
+  const envSha = process.env.DEPLOY_SHA || process.env.APP_COMMIT_SHA || process.env.GITHUB_SHA;
+  if (envSha && envSha.trim()) {
+    return envSha.trim();
+  }
+  try {
+    const gitSha = execSync("git rev-parse HEAD", {
+      cwd: path.resolve(__dirname, ".."),
+      encoding: "utf8",
+      timeout: 1000,
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim();
+    if (gitSha) return gitSha;
+  } catch {
+    // Ignore git resolution errors
+  }
+  return "unknown";
+};
+
+const APP_COMMIT_SHA = resolveAppCommitSha();
 
 const planKeyToName = {
   // New plan keys
@@ -160,12 +192,13 @@ app.get("/api/health", (_req, res) => {
   const dbStatus = dbStateMap[mongoose.connection.readyState] || "unknown";
 
   if (isConnected) {
-    return res.json({ status: "ok", database: dbStatus });
+    return res.json({ status: "ok", database: dbStatus, commit: APP_COMMIT_SHA });
   }
 
   return res.status(503).json({
     status: "degraded",
     database: dbStatus,
+    commit: APP_COMMIT_SHA,
     message: "Database service is not connected."
   });
 });

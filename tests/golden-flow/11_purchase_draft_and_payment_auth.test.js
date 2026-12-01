@@ -152,15 +152,17 @@ export async function runPurchaseDraftAndPaymentAuthRegression() {
   assert.strictEqual(realStockItem.quantity, 25, "Inventory quantity should be 25");
   console.log("   ✓ Completed purchase invoice created Inventory stock item (25 units)");
 
-  // 4c. Check that Vendor document was created with outstanding payable (10,000 - 3,000 = 7,000)
-  const vendorRes = await request("/vendors", {
+  // 4c. Check that Supplier Payables summary reflects Vendor Real Supplier's outstanding payable (10,000 - 3,000 = 7,000)
+  const payablesRes = await request("/purchase-invoice/payables-summary", {
     headers: { Authorization: `Bearer ${tokenA}` }
   });
-  const vendorsList = Array.isArray(vendorRes.body) ? vendorRes.body : (vendorRes.body.vendors || []);
-  const realVendor = vendorsList.find(v => v.name === "Vendor Real Supplier");
-  assert.ok(realVendor, "Vendor document should be auto-created");
-  assert.strictEqual(realVendor.outstandingPayable, 7000, "Vendor outstanding payable should equal ₹7,000 (10,000 - 3,000 paid)");
-  console.log("   ✓ Vendor auto-synced with outstanding payable of ₹7,000");
+  assert.strictEqual(payablesRes.status, 200, "Payables summary request failed");
+  const suppliersList = payablesRes.body.suppliers || [];
+  const realSupplier = suppliersList.find(v => v.supplierName === "Vendor Real Supplier");
+  assert.ok(realSupplier, "Supplier payable entry should be synced from completed purchase invoice");
+  assert.strictEqual(realSupplier.amount, 7000, "Supplier outstanding payable should equal ₹7,000 (10,000 - 3,000 paid)");
+  assert.strictEqual(completedPurRes.body.invoice.balance, 7000, "Completed purchase invoice balance should equal ₹7,000");
+  console.log("   ✓ Supplier payables synced with outstanding balance of ₹7,000");
 
   console.log("\n✅ PURCHASE DRAFT & PAYMENT AUTH REGRESSION TEST SUITE PASSED 100%");
 }

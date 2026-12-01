@@ -1,18 +1,53 @@
-name: Deploy Financial Automation
+name: CI/CD Gate & Production Deploy
 
 on:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - main
   workflow_dispatch:
 
 concurrency:
-  group: production-deploy
-  cancel-in-progress: false
+  group: ${{ github.ref == 'refs/heads/main' && 'production-deploy' || format('pr-ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  ci:
-    name: Continuous Integration & Regression Gate
+  frontend-check:
+    name: Frontend Typecheck & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Frontend Dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: TypeScript Typecheck
+        run: npx tsc --noEmit
+
+      - name: Build Frontend
+        env:
+          NODE_OPTIONS: "--max-old-space-size=2048"
+        run: |
+          npm run build
+          test -f dist/index.html
+
+  backend-unit-tests:
+    name: Backend Unit & Accounting Tests
     runs-on: ubuntu-latest
     env:
       CI: "true"
@@ -26,16 +61,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
-
-      - name: Install Frontend Dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
-          else
-            npm install --no-audit --no-fund
-          fi
+          cache-dependency-path: backend/package-lock.json
 
       - name: Install Backend Dependencies
         run: |
@@ -45,16 +73,6 @@ jobs:
           else
             npm install --no-audit --no-fund
           fi
-          cd ..
-
-      - name: TypeScript Typecheck
-        run: npx tsc --noEmit
-
-      - name: Build Frontend
-        run: |
-          export NODE_OPTIONS="--max-old-space-size=2048"
-          npm run build
-          test -f dist/index.html
 
       - name: Run Backend Unit Tests (In-Memory MongoDB)
         env:
@@ -62,26 +80,77 @@ jobs:
         run: |
           cd backend
           npm test
-          cd ..
+
+  security-suite:
+    name: Security & Middleware Regression
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+      NODE_ENV: "test"
+      JWT_SECRET: "ci-test-jwt-secret-do-not-use-in-production-123456"
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install Backend Dependencies
+        run: |
+          cd backend
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
 
       - name: Run Security & Middleware Scenarios
         run: |
           node --test tests/auth_middleware.test.js tests/auth_security_scenarios.test.js tests/cashflow_payroll.test.js
 
-      - name: Run Golden-Flow Regression Suite (Isolated MongoMemoryServer)
-        env:
-          CI: "true"
-          USE_IN_MEMORY_DB: "true"
-          BLOCK_PROD_FALLBACK: "true"
-          DEV_MODE: "true"
-          NODE_ENV: "test"
-          TEST_PORT: "5098"
+  golden-flow-suite:
+    name: Golden-Flow E2E Regression
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+      USE_IN_MEMORY_DB: "true"
+      BLOCK_PROD_FALLBACK: "true"
+      DEV_MODE: "true"
+      NODE_ENV: "test"
+      TEST_PORT: "5098"
+      JWT_SECRET: "ci-test-jwt-secret-do-not-use-in-production-123456"
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install Backend Dependencies
         run: |
-          npm run test
+          cd backend
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Run Golden-Flow Regression Suite (Isolated MongoMemoryServer)
+        run: npm run test
 
   deploy:
     name: Deploy to Production
-    needs: ci
+    needs: [frontend-check, backend-unit-tests, security-suite, golden-flow-suite]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
 
@@ -158,6 +227,8 @@ jobs:
             cp -p /tmp/financial-automation-backend.env backend/.env
           fi
 
+          echo "$DEPLOY_SHA" > "$APP_DIR/.deploy-sha"
+
           if [ -f backend/.env ] && [ -n "${GEMINI_API_KEY:-}" ]; then
             if grep -q "^GEMINI_API_KEY=" backend/.env; then
               sed -i "s|^GEMINI_API_KEY=.*|GEMINI_API_KEY=$GEMINI_API_KEY|" backend/.env
@@ -167,6 +238,11 @@ jobs:
           fi
 
           if [ -f backend/.env ]; then
+            if grep -q "^DEPLOY_SHA=" backend/.env; then
+              sed -i "s|^DEPLOY_SHA=.*|DEPLOY_SHA=$DEPLOY_SHA|" backend/.env
+            else
+              echo "DEPLOY_SHA=$DEPLOY_SHA" >> backend/.env
+            fi
             if ! grep -q "^GEMINI_MODEL=" backend/.env; then
               echo "GEMINI_MODEL=gemini-3.8-flash" >> backend/.env
             fi
@@ -181,7 +257,7 @@ jobs:
             exit 1
           fi
 
-          echo "Verified commit: $CURRENT_SHA"
+          echo "Verified git checkout: $CURRENT_SHA"
 
           echo "Installing backend dependencies..."
           cd "$APP_DIR/backend"
@@ -193,12 +269,21 @@ jobs:
           fi
 
           if [ -f requirements.txt ]; then
-            if [ ! -d venv ]; then
-              python3 -m venv venv
+            REQ_HASH="$(sha256sum requirements.txt | awk '{print $1}')"
+            PREV_HASH=""
+            if [ -f venv/.req-hash ]; then
+              PREV_HASH="$(cat venv/.req-hash)"
             fi
-
-            venv/bin/pip install --upgrade pip
-            venv/bin/pip install -r requirements.txt
+            if [ ! -d venv ] || [ "$REQ_HASH" != "$PREV_HASH" ]; then
+              if [ ! -d venv ]; then
+                python3 -m venv venv
+              fi
+              venv/bin/pip install --upgrade pip
+              venv/bin/pip install -r requirements.txt
+              echo "$REQ_HASH" > venv/.req-hash
+            else
+              echo "Python dependencies unchanged; skipping pip install."
+            fi
           fi
 
           echo "Building frontend..."
@@ -215,23 +300,26 @@ jobs:
           npm run build
 
           test -f "$APP_DIR/dist/index.html"
+          printf '{"commit":"%s","deployedAt":"%s"}\n' "$DEPLOY_SHA" "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" > "$APP_DIR/dist/version.json"
 
           echo "Publishing frontend..."
           sudo mkdir -p "$WEB_DIR"
           sudo rsync -a --delete "$APP_DIR/dist/" "$WEB_DIR/"
           sudo chown -R www-data:www-data "$WEB_DIR"
 
-          echo "Restarting backend..."
+          echo "Restarting backend on port 5001..."
           export PM2_HOME="/home/ubuntu/.pm2"
           export PATH="$PATH:/home/ubuntu/.nvm/versions/node/$(ls /home/ubuntu/.nvm/versions/node 2>/dev/null | tail -n 1)/bin:/usr/local/bin:/home/ubuntu/.npm-global/bin:/usr/bin"
 
           cd "$APP_DIR/backend"
-          sudo fuser -k 5000/tcp || true
-          pm2 startOrRestart ecosystem.config.cjs --update-env || pm2 restart financial-backend --update-env || pm2 start server.js --name financial-backend
+          if ! pm2 startOrRestart ecosystem.config.cjs --update-env; then
+            sudo fuser -k 5001/tcp || true
+            pm2 restart financial-backend --update-env || pm2 start server.js --name financial-backend
+          fi
           pm2 save || true
 
           echo "Backend status:"
-          pm2 describe financial-backend | grep -E "status|script path|exec cwd"
+          pm2 describe financial-backend | grep -E "status|script path|exec cwd" || true
 
           APPSSH
 
@@ -248,19 +336,68 @@ jobs:
           ACTUAL_SHA="$(git rev-parse HEAD)"
 
           if [ "$ACTUAL_SHA" != "$DEPLOY_SHA" ]; then
-            echo "ERROR: Production commit mismatch"
+            echo "ERROR: Production commit mismatch on disk"
             echo "Expected: $DEPLOY_SHA"
             echo "Actual:   $ACTUAL_SHA"
             exit 1
           fi
 
           test -f "$WEB_DIR/index.html"
+          test -f "$WEB_DIR/version.json"
 
-          echo "Checking live frontend..."
+          export PATH="$PATH:/home/ubuntu/.nvm/versions/node/$(ls /home/ubuntu/.nvm/versions/node 2>/dev/null | tail -n 1)/bin:/usr/local/bin:/usr/bin"
+
+          echo "Verifying live backend health and deployed SHA on 127.0.0.1:5001..."
+          BACKEND_OK=false
+          for i in $(seq 1 15); do
+            if HEALTH_JSON="$(curl -fsS http://127.0.0.1:5001/api/health 2>/dev/null)"; then
+              if DEPLOY_SHA="$DEPLOY_SHA" HEALTH_JSON="$HEALTH_JSON" node -e '
+                const d = JSON.parse(process.env.HEALTH_JSON);
+                if (d.status !== "ok" || d.database !== "connected") {
+                  console.error("Unhealthy payload:", d);
+                  process.exit(1);
+                }
+                if (d.commit !== process.env.DEPLOY_SHA) {
+                  console.error("Commit mismatch:", d.commit, "expected:", process.env.DEPLOY_SHA);
+                  process.exit(1);
+                }
+                console.log("Backend health verified:", JSON.stringify(d));
+              '; then
+                BACKEND_OK=true
+                break
+              fi
+            fi
+            echo "Waiting for backend SHA $DEPLOY_SHA readiness ($i/15)..."
+            sleep 2
+          done
+
+          if [ "$BACKEND_OK" != "true" ]; then
+            echo "ERROR: Live backend failed health or deployed SHA verification"
+            exit 1
+          fi
+
+          echo "Checking live frontend and public version.json..."
           curl -fsS https://software.saaiss.in/ > /dev/null
+          FRONT_VERSION="$(curl -fsS https://software.saaiss.in/version.json)"
+          DEPLOY_SHA="$DEPLOY_SHA" FRONT_VERSION="$FRONT_VERSION" node -e '
+            const v = JSON.parse(process.env.FRONT_VERSION);
+            if (v.commit !== process.env.DEPLOY_SHA) {
+              console.error("Frontend version mismatch:", v.commit, "expected:", process.env.DEPLOY_SHA);
+              process.exit(1);
+            }
+            console.log("Frontend live version verified:", JSON.stringify(v));
+          '
 
-          echo "Checking live backend health..."
-          curl -fsS http://localhost:5001/api/health > /dev/null
+          echo "Checking public API health and deployed SHA through Nginx..."
+          PUBLIC_HEALTH="$(curl -fsS https://software.saaiss.in/api/health)"
+          DEPLOY_SHA="$DEPLOY_SHA" PUBLIC_HEALTH="$PUBLIC_HEALTH" node -e '
+            const h = JSON.parse(process.env.PUBLIC_HEALTH);
+            if (h.status !== "ok" || h.database !== "connected" || h.commit !== process.env.DEPLOY_SHA) {
+              console.error("Public API health/SHA verification failed:", h);
+              process.exit(1);
+            }
+            console.log("Public API health verified:", JSON.stringify(h));
+          '
 
           echo "=========================================="
           echo "DEPLOYMENT SUCCESSFUL"
