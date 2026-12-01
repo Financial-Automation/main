@@ -87,10 +87,10 @@ test.before(async () => {
   ]);
 
   const now = new Date();
-  const thisMonthDate = new Date(now.getFullYear(), now.getMonth(), 10);
+  const thisMonthDate = new Date(now.getFullYear(), now.getMonth(), Math.min(now.getDate(), 15));
   const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 15);
-  const pastDueDate = new Date(now.getFullYear(), now.getMonth(), 2);
-  const futureDueDate = new Date(now.getFullYear(), now.getMonth() + 1, 15);
+  const pastDueDate = new Date(now.getTime() - 3 * 86400000);
+  const futureDueDate = new Date(now.getTime() + 20 * 86400000);
 
   // 2. Seed Sales Invoices for Company A
   // Total Sales Invoices:

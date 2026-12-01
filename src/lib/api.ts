@@ -43,6 +43,8 @@ export const API_ENDPOINTS = {
 
   // AI endpoints
   AI: `${API_BASE_URL}/ai`,
+  AI_HEALTH: `${API_BASE_URL}/ai/health`,
+  AI_CONFIG_STATUS: `${API_BASE_URL}/ai/config-status`,
   AI_INVOICE_OCR: `${API_BASE_URL}/ai/invoice-ocr`,
   AI_EXTRACT_TEXT: `${API_BASE_URL}/ai/extract-text`,
   AI_CHAT_HISTORY: `${API_BASE_URL}/ai/chat-history`,
