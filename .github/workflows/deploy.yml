@@ -151,7 +151,7 @@ jobs:
   deploy:
     name: Deploy to Production
     needs: [frontend-check, backend-unit-tests, security-suite, golden-flow-suite]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' && github.repository == 'Financial-Automation/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
 
     steps:
