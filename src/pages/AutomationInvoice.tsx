@@ -145,7 +145,7 @@ const BUSINESS_STATE = "Tamil Nadu";
 // Invoice Data interface
 interface InvoiceData {
   type: 'sales' | 'purchase';
-  saleType: 'credit' | 'cash' | 'UPI' | 'Net Banking';
+  saleType: string;
   partyName: string;
   phoneNo: string;
   sellerName: string;
@@ -354,7 +354,7 @@ const AutomationInvoice = () => {
   // Invoice state
   const [currentInvoice, setCurrentInvoice] = useState<InvoiceData>({
     type: 'sales',
-    saleType: 'cash',
+    saleType: '',
     partyName: '',
     phoneNo: '',
     sellerName: '',
@@ -377,7 +377,7 @@ const AutomationInvoice = () => {
     total: 0,
     paid: 0,
     balance: 0,
-    paymentMethod: 'cash',
+    paymentMethod: '',
     uploadedBill: null,
     customerEmail: '',
     customerGSTIN: '',
@@ -949,17 +949,26 @@ const AutomationInvoice = () => {
 
     // 3. If paying for active invoice in editor, update currentInvoice
     if (!isPayingFromHistory) {
-      setCurrentInvoice(prev => ({
-        ...prev,
-        paid: newPaid,
-        amountPaid: newPaid,
-        balance: newBalance,
-        balanceDue: newBalance,
-        paymentStatus: newPaymentStatus as any,
-        paymentMethod: paymentForm.paymentMethod,
-        saleType: paymentForm.paymentMethod as any,
-        status: isCredit && newPaid === 0 ? 'sent' : newStatus as any
-      }));
+      setCurrentInvoice(prev => {
+        let newDueDate = prev.dueDate;
+        if (isCredit && (!newDueDate || !newDueDate.trim())) {
+          const d = prev.invoiceDate ? new Date(prev.invoiceDate) : new Date();
+          d.setDate(d.getDate() + 15);
+          newDueDate = d.toISOString().split('T')[0];
+        }
+        return {
+          ...prev,
+          paid: newPaid,
+          amountPaid: newPaid,
+          balance: newBalance,
+          balanceDue: newBalance,
+          paymentStatus: newPaymentStatus as any,
+          paymentMethod: paymentForm.paymentMethod,
+          saleType: paymentForm.paymentMethod,
+          dueDate: newDueDate,
+          status: isCredit && newPaid === 0 ? 'sent' : newStatus as any
+        };
+      });
       setIsPaymentRecorded(true);
     }
 
@@ -1547,33 +1556,6 @@ const AutomationInvoice = () => {
     }));
   };
 
-  // Handle payment method change (Cash, UPI, Card, Credit)
-  const handlePaymentMethodChange = (mode: string) => {
-    const isCredit = mode.toLowerCase() === 'credit';
-    setCurrentInvoice(prev => {
-      const defaultPaid = isCredit ? 0 : Math.min(prev.total, Math.max(0, prev.paid));
-      const defaultBalance = isCredit ? prev.total : Math.max(0, prev.total - defaultPaid);
-
-      let newDueDate = prev.dueDate;
-      if (isCredit && (!newDueDate || !newDueDate.trim())) {
-        const d = prev.invoiceDate ? new Date(prev.invoiceDate) : new Date();
-        d.setDate(d.getDate() + 15);
-        newDueDate = d.toISOString().split('T')[0];
-      }
-
-      return {
-        ...prev,
-        saleType: mode,
-        paymentMethod: mode,
-        paid: defaultPaid,
-        balance: defaultBalance,
-        paymentStatus: isCredit ? 'pending' : (defaultBalance <= 0 ? 'paid' : 'pending'),
-        dueDate: newDueDate
-      };
-    });
-    setIsPaymentRecorded(isCredit);
-  };
-
   // Handle file upload for purchase bill
   const handleBillUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1701,7 +1683,7 @@ const AutomationInvoice = () => {
         grandTotal: currentInvoice.total,
         amountPaid: effectivePaid,
         balanceDue: effectiveBalance,
-        paymentMethod: currentInvoice.saleType || currentInvoice.paymentMethod || 'cash',
+        paymentMethod: currentInvoice.paymentMethod || currentInvoice.saleType || (isDraftSave ? '' : 'cash'),
         paymentStatus: effectivePaymentStatus,
         isCredit: isCreditSale && effectivePaid === 0,
         gstPortalJson: buildGstPortalJson({ ...currentInvoice, dueReminderDate }),
@@ -1920,7 +1902,8 @@ const AutomationInvoice = () => {
       transactionType: inv.transactionType || 'B2C',
       invoiceSize: inv.invoiceSize || 'A4',
       dueReminderDays: inv.dueReminderDays || 0,
-      saleType: inv.saleType || inv.paymentMethod || 'cash',
+      saleType: inv.saleType || inv.paymentMethod || '',
+      paymentMethod: inv.paymentMethod || inv.saleType || '',
       eWayBillNo: inv.eWayBillNo || '',
       stateOfSupply: inv.stateOfSupply || 'Tamil Nadu',
       businessState: inv.businessState || 'Tamil Nadu',
@@ -1970,7 +1953,7 @@ const AutomationInvoice = () => {
     setIsPaymentRecorded(false);
     setCurrentInvoice(prev => ({
       type: invoiceType,
-      saleType: 'cash',
+      saleType: '',
       partyName: '',
       phoneNo: '',
       sellerName: prev.sellerName,
@@ -1996,7 +1979,7 @@ const AutomationInvoice = () => {
       total: 0,
       paid: 0,
       balance: 0,
-      paymentMethod: 'cash',
+      paymentMethod: '',
       uploadedBill: null,
       customerEmail: '',
       customerGSTIN: '',
@@ -2004,6 +1987,14 @@ const AutomationInvoice = () => {
       termsAndConditions: ''
     }));
     setIsPaymentRecorded(false);
+    setPaymentForm({
+      amount: 0,
+      paymentDate: new Date().toISOString().split('T')[0],
+      paymentMethod: "cash",
+      notes: "",
+      referenceNumber: "",
+      depositAccount: "Cash/Bank"
+    });
     // Reset new item form
     setNewItem({
       inventoryItemId: undefined,
@@ -2657,24 +2648,6 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                         <SelectItem value="7">1 week</SelectItem>
                         <SelectItem value="14">2 weeks</SelectItem>
                         <SelectItem value="30">1 month</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label className="text-slate-800 text-sm font-semibold">Payment Method</Label>
-                    <Select
-                      value={currentInvoice.saleType || 'cash'}
-                      onValueChange={(val) => handlePaymentMethodChange(val)}
-                    >
-                      <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-350">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent className="bg-white border border-slate-200 text-slate-900">
-                        <SelectItem value="cash">Cash</SelectItem>
-                        <SelectItem value="credit">Credit (Unpaid)</SelectItem>
-                        <SelectItem value="upi">UPI</SelectItem>
-                        <SelectItem value="card">Card</SelectItem>
-                        <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -3752,9 +3725,17 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
 
                 <div className="mt-4 pt-4 border-t border-slate-200 space-y-2">
                   {currentInvoice.paid > 0 && (
-                    <div className="flex justify-between items-center text-sm mb-3">
+                    <div className="flex justify-between items-center text-sm mb-2">
                       <span className="text-slate-600 font-semibold">Amount Paid</span>
                       <span className="font-semibold text-emerald-600">₹{currentInvoice.paid.toFixed(2)}</span>
+                    </div>
+                  )}
+                  {(currentInvoice.paymentMethod || currentInvoice.saleType) && (
+                    <div className="flex justify-between items-center text-xs text-slate-600 mb-2">
+                      <span>Payment Method</span>
+                      <span className="font-semibold uppercase tracking-wider text-slate-900">
+                        {String(currentInvoice.paymentMethod || currentInvoice.saleType).replace(/_/g, ' ')}
+                      </span>
                     </div>
                   )}
                   <Button
@@ -3860,7 +3841,7 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                   {!isPaymentRecorded && !lastSavedId && currentInvoice.items.length > 0 && String(currentInvoice.saleType || currentInvoice.paymentMethod || '').toLowerCase() !== 'credit' && (
                     <div className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
                       <CreditCard className="h-3.5 w-3.5 text-amber-600" />
-                      <span>Record payment or select Credit above to enable Save Invoice</span>
+                      <span>Record payment above (Cash, UPI, Credit, etc.) to enable Save Invoice</span>
                     </div>
                   )}
 
@@ -4234,7 +4215,12 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                                 setPaymentForm(prev => ({
                                   ...prev,
                                   amount: invoice.balance,
-                                  paymentMethod: (invoice.saleType || invoice.paymentMethod || 'cash').toLowerCase()
+                                  paymentMethod: (
+                                    (invoice.saleType || invoice.paymentMethod) &&
+                                    String(invoice.saleType || invoice.paymentMethod).toLowerCase() !== 'credit'
+                                      ? String(invoice.saleType || invoice.paymentMethod).toLowerCase()
+                                      : 'cash'
+                                  )
                                 }));
                                 setIsRecordPaymentOpen(true);
                               }}

@@ -166,7 +166,6 @@ const Inventory = () => {
     // GST Rate Options
     const GST_SLABS = ["0", "5", "12", "18", "28"];
     const UNITS = ["Pcs", "Kg", "Ltr", "Mtr", "Box", "Dozen", "Pair", "Set", "Nos"];
-    const PAYMENT_METHODS: string[] = ["Cash", "Credit", "UPI", "Card", "Bank Transfer", "Cheque", "Net Banking"];
     const INVOICE_SIZES: PurchaseInvoice["invoiceSize"][] = ["A4", "A5"];
     const INVOICE_FORMATS: PurchaseInvoice["invoiceFormat"][] = ["Supermarket", "Hotel", "Stationery Shop"];
 
@@ -771,7 +770,7 @@ const Inventory = () => {
         gstin: '',
         billNo: '',
         billDate: new Date().toISOString().split('T')[0],
-        paymentMethod: 'Cash',
+        paymentMethod: '',
         invoiceSize: 'A4',
         invoiceFormat: 'Supermarket',
         stateOfSupply: '',
@@ -1249,7 +1248,7 @@ const Inventory = () => {
                 paid: effectivePaid,
                 balance: effectiveBalance,
                 status: effectiveStatus,
-                paymentMethod: purchaseInvoice.paymentMethod || 'Cash',
+                paymentMethod: purchaseInvoice.paymentMethod || (status === 'draft' ? '' : 'Cash'),
                 isCredit: String(purchaseInvoice.paymentMethod || '').toLowerCase() === 'credit' && effectivePaid === 0,
                 templateId: selectedTemplateId || activeTemplate._id,
                 templateName: activeTemplate.name,
@@ -1318,7 +1317,7 @@ const Inventory = () => {
             gstin: '',
             billNo: generatePurchaseNo(),
             billDate: new Date().toISOString().split('T')[0],
-            paymentMethod: 'Cash',
+            paymentMethod: '',
             invoiceSize: 'A4',
             invoiceFormat: 'Supermarket',
             stateOfSupply: '',
@@ -1335,6 +1334,14 @@ const Inventory = () => {
         });
         setLastSavedPurchaseId(null);
         setIsPaymentRecorded(false);
+        setPaymentForm({
+            amount: 0,
+            paymentDate: new Date().toISOString().split('T')[0],
+            paymentMethod: 'cash',
+            notes: '',
+            referenceNumber: '',
+            depositAccount: 'Cash/Bank'
+        });
     };
 
     const continuePurchaseDraft = (inv: any) => {
@@ -1349,7 +1356,7 @@ const Inventory = () => {
             gstin: inv.gstin || '',
             billNo: inv.billNo || inv.invoiceNo || generatePurchaseNo(),
             billDate: inv.billDate || inv.invoiceDate || new Date().toISOString().split('T')[0],
-            paymentMethod: inv.paymentMethod || 'Cash',
+            paymentMethod: inv.paymentMethod || '',
             invoiceSize: inv.invoiceSize || 'A4',
             invoiceFormat: inv.invoiceFormat || 'Supermarket',
             stateOfSupply: inv.stateOfSupply || '',
@@ -1398,7 +1405,7 @@ const Inventory = () => {
         if (purchaseInvoice.billDate) csvContent += `Bill Date,${purchaseInvoice.billDate}\n`;
         csvContent += `Invoice Size,${purchaseInvoice.invoiceSize}\n`;
         csvContent += `Invoice Format,${purchaseInvoice.invoiceFormat}\n`;
-        csvContent += `Payment Method,${purchaseInvoice.paymentMethod}\n`;
+        if (purchaseInvoice.paymentMethod) csvContent += `Payment Method,${purchaseInvoice.paymentMethod}\n`;
         csvContent += `Customer Type,${purchaseInvoice.customerType}\n`;
         if (purchaseInvoice.customerName) csvContent += `Customer Name,${esc(purchaseInvoice.customerName)}\n`;
         if (purchaseInvoice.customerPhone) csvContent += `Customer Phone,${purchaseInvoice.customerPhone}\n`;
@@ -1604,7 +1611,7 @@ const Inventory = () => {
         const details = `Purchase Invoice: ${purchaseInvoice.billNo}
 Date: ${purchaseInvoice.billDate}
 Format: ${purchaseInvoice.invoiceSize} - ${purchaseInvoice.invoiceFormat}
-Payment Method: ${purchaseInvoice.paymentMethod}
+Payment Method: ${purchaseInvoice.paymentMethod ? purchaseInvoice.paymentMethod.replace(/_/g, ' ') : 'Not Recorded'}
 Bill To: ${purchaseInvoice.customerName}
 Customer Type: ${purchaseInvoice.customerType}
 Customer Phone: ${purchaseInvoice.customerPhone || '-'}
@@ -2822,60 +2829,42 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                             </div>
                                         </div>
 
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                            <div className="space-y-2">
-                                                <div className="flex items-center justify-between">
-                                                    <Label className="text-amber-100 flex items-center gap-1.5">
-                                                        <Layout className="h-4 w-4 text-amber-400" />
-                                                        Theme Template
-                                                    </Label>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setIsEditingPurchaseTemplate(false);
-                                                            setIsPurchaseTemplateModalOpen(true);
-                                                        }}
-                                                        className="text-xs font-medium text-amber-400 hover:text-amber-300 underline"
-                                                    >
-                                                        Manage
-                                                    </button>
-                                                </div>
-                                                <Select
-                                                    value={selectedTemplateId}
-                                                    onValueChange={(val) => setSelectedTemplateId(val)}
+                                        <div className="space-y-2">
+                                            <div className="flex items-center justify-between">
+                                                <Label className="text-amber-100 flex items-center gap-1.5">
+                                                    <Layout className="h-4 w-4 text-amber-400" />
+                                                    Theme Template
+                                                </Label>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setIsEditingPurchaseTemplate(false);
+                                                        setIsPurchaseTemplateModalOpen(true);
+                                                    }}
+                                                    className="text-xs font-medium text-amber-400 hover:text-amber-300 underline"
                                                 >
-                                                    <SelectTrigger className="bg-white/5 border-amber-400/30 text-amber-100">
-                                                        <SelectValue placeholder="Select Template" />
-                                                    </SelectTrigger>
-                                                    <SelectContent className="bg-slate-900 border-amber-400/20 text-white max-h-48">
-                                                        {userTemplates.length === 0 ? (
-                                                            <SelectItem value="none" disabled>Default Template</SelectItem>
-                                                        ) : (
-                                                            userTemplates.map(t => (
-                                                                <SelectItem key={t._id} value={t._id}>
-                                                                    {t.name} {t.isDefault ? "(Default)" : ""}
-                                                                </SelectItem>
-                                                            ))
-                                                        )}
-                                                    </SelectContent>
-                                                </Select>
+                                                    Manage
+                                                </button>
                                             </div>
-                                            <div className="space-y-2">
-                                                <Label className="text-amber-100">Payment Method</Label>
-                                                <Select
-                                                    value={purchaseInvoice.paymentMethod}
-                                                    onValueChange={(val: PurchaseInvoice["paymentMethod"]) => setPurchaseInvoice(prev => ({ ...prev, paymentMethod: val }))}
-                                                >
-                                                    <SelectTrigger className="bg-white/5 border-amber-400/30 text-amber-100">
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent className="bg-slate-900 border-amber-400/20 text-white">
-                                                        {PAYMENT_METHODS.map(method => (
-                                                            <SelectItem key={method} value={method}>{method}</SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            </div>
+                                            <Select
+                                                value={selectedTemplateId}
+                                                onValueChange={(val) => setSelectedTemplateId(val)}
+                                            >
+                                                <SelectTrigger className="bg-white/5 border-amber-400/30 text-amber-100">
+                                                    <SelectValue placeholder="Select Template" />
+                                                </SelectTrigger>
+                                                <SelectContent className="bg-slate-900 border-amber-400/20 text-white max-h-48">
+                                                    {userTemplates.length === 0 ? (
+                                                        <SelectItem value="none" disabled>Default Template</SelectItem>
+                                                    ) : (
+                                                        userTemplates.map(t => (
+                                                            <SelectItem key={t._id} value={t._id}>
+                                                                {t.name} {t.isDefault ? "(Default)" : ""}
+                                                            </SelectItem>
+                                                        ))
+                                                    )}
+                                                </SelectContent>
+                                            </Select>
                                         </div>
                                         <div className="grid grid-cols-2 gap-4">
                                             <div className="space-y-2">
@@ -3294,7 +3283,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                 <div className="flex justify-between items-center text-xs text-amber-200/80 mb-1">
                                                     <span>Payment Method</span>
                                                     <span className="font-semibold uppercase tracking-wider text-amber-300">
-                                                        {purchaseInvoice.paymentMethod}
+                                                        {purchaseInvoice.paymentMethod.replace(/_/g, ' ')}
                                                     </span>
                                                 </div>
                                             )}
@@ -3527,7 +3516,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                     {inv.phone ? ` (${inv.phone})` : ''}
                                                                 </p>
                                                                 <p className="text-xs text-amber-300/70">
-                                                                    Date: {inv.billDate} | State: {inv.stateOfSupply} | Payment: {inv.paymentMethod || 'Cash'}
+                                                                    Date: {inv.billDate} | State: {inv.stateOfSupply} | Payment: {String(inv.paymentMethod || 'Cash').replace(/_/g, ' ')}
                                                                     {inv.customerName ? ` | Customer: ${inv.customerName}` : ''}
                                                                 </p>
                                                                 <p className="text-xs text-amber-400/60 mt-1">
@@ -3563,7 +3552,13 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                             variant="outline"
                                                                             onClick={() => {
                                                                                 setSelectedPaymentInvoiceId(inv._id);
-                                                                                setPaymentForm(prev => ({ ...prev, amount: getPurchaseInvoiceBalance(inv) }));
+                                                                                setPaymentForm(prev => ({
+                                                                                    ...prev,
+                                                                                    amount: getPurchaseInvoiceBalance(inv),
+                                                                                    paymentMethod: (inv.paymentMethod && String(inv.paymentMethod).toLowerCase() !== 'credit'
+                                                                                        ? String(inv.paymentMethod).toLowerCase()
+                                                                                        : 'cash')
+                                                                                }));
                                                                                 setIsRecordPaymentOpen(true);
                                                                             }}
                                                                             className="bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-100 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
