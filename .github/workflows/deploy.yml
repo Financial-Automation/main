@@ -317,17 +317,17 @@ jobs:
           if [ -z "${GEMINI_API_KEY:-}" ]; then
             unset GEMINI_API_KEY || true
           fi
-          GEMINI_KEY_LEN="$(node -e '
-            const cfg = require("./ecosystem.config.cjs");
-            const k = (cfg.apps?.[0]?.env_production?.GEMINI_API_KEY || "").trim();
-            process.stdout.write(String(k.length));
-          ' 2>/dev/null || echo 0)"
-          if [ "${GEMINI_KEY_LEN:-0}" -eq 0 ]; then
+          RESOLVED_GEMINI_KEY="${GEMINI_API_KEY:-}"
+          if [ -z "$RESOLVED_GEMINI_KEY" ] && [ -f "$APP_DIR/backend/.env" ]; then
+            RESOLVED_GEMINI_KEY="$(node -e "const fs=require('fs'),dotenv=require('dotenv'); const p=dotenv.parse(fs.readFileSync(process.argv[1],'utf8')); process.stdout.write((p.GEMINI_API_KEY||'').trim());" "$APP_DIR/backend/.env" 2>/dev/null || true)"
+          fi
+          if [ -z "$RESOLVED_GEMINI_KEY" ]; then
             echo "WARNING: GEMINI_API_KEY is empty in both GitHub Secrets and $APP_DIR/backend/.env"
           else
-            echo "Verified GEMINI_API_KEY is configured for PM2 (length=${GEMINI_KEY_LEN})"
+            export GEMINI_API_KEY="$RESOLVED_GEMINI_KEY"
+            echo "Verified GEMINI_API_KEY is configured for PM2 (length=${#GEMINI_API_KEY})"
           fi
-          if ! pm2 startOrRestart ecosystem.config.cjs --update-env; then
+          if ! pm2 startOrRestart ecosystem.config.cjs --env production --update-env; then
             sudo fuser -k 5001/tcp || true
             pm2 restart financial-backend --update-env || pm2 start server.js --name financial-backend
           fi
