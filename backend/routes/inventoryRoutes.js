@@ -4,7 +4,9 @@ import jwt from "jsonwebtoken";
 import { performance } from "perf_hooks";
 import Sale from "../models/Sale.js";
 import Category from "../models/Category.js";
+import BookkeepingEntry from "../models/BookkeepingEntry.js";
 import { upsertAutomatedBookkeepingEntry, removeAutomatedBookkeepingEntry } from "../utils/bookkeepingHelper.js";
+import { invalidateFinanceCache } from "../utils/financeAggregator.js";
 import { recordInventoryMetric, getInventoryInstrumentationReport, resetInventoryMetrics } from "../utils/inventoryInstrumentation.js";
 
 const router = express.Router();
@@ -388,10 +390,104 @@ router.post("/sell/:id", verifyToken, async (req, res) => {
     }
 });
 
-// ✅ GET route to fetch sales history
+// ✅ GET route to fetch sales history (includes both direct inventory sales and finalized sales invoices)
 router.get("/sales", verifyToken, async (req, res) => {
     try {
-        const sales = await Sale.find({ userId: req.user.id }).sort({ saleDate: -1 });
+        const userIdStr = String(req.user.id);
+        const userObjectId = mongoose.Types.ObjectId.isValid(userIdStr)
+            ? new mongoose.Types.ObjectId(userIdStr)
+            : null;
+        const userScope = userObjectId ? { $in: [userIdStr, userObjectId] } : userIdStr;
+
+        const directSales = await Sale.find({ userId: userScope }).sort({ saleDate: -1 }).lean();
+
+        let invoiceSales = [];
+        const Invoice = mongoose.models.Invoice;
+        if (Invoice) {
+            const [finalInvoices, inventoryItems] = await Promise.all([
+                Invoice.find({
+                    userId: userScope,
+                    isDeleted: { $ne: true },
+                    sourceInvoiceType: { $ne: "purchase" },
+                    status: { $nin: ["draft", "cancelled"] }
+                }).sort({ invoiceDate: -1, createdAt: -1 }).lean(),
+                InventoryItem.find({ userId: userScope }).select("_id sku").lean()
+            ]);
+
+            const skuById = new Map(
+                inventoryItems.map(it => [String(it._id), it.sku || ""])
+            );
+
+            for (const inv of finalInvoices) {
+                const isInterState = (Number(inv.igst) || 0) > 0;
+                const saleDate = inv.invoiceDate || inv.createdAt || new Date();
+                const items = Array.isArray(inv.items) ? inv.items : [];
+
+                items.forEach((item, idx) => {
+                    const qty = Number(item.quantity) || 0;
+                    if (qty <= 0) return;
+
+                    const unitPrice = Number(item.unitPrice) || 0;
+                    const discount = Number(item.discount) || 0;
+                    const taxRate = Number(item.taxRate) || 0;
+                    const rawTotal = Number(item.total) || 0;
+                    const baseAmt = Math.max(0, Math.round((qty * unitPrice - discount) * 100) / 100);
+
+                    let subtotal = baseAmt;
+                    let gstAmount = 0;
+                    let grandTotal = rawTotal > 0 ? rawTotal : baseAmt;
+
+                    if (item.priceWithTax && taxRate > 0) {
+                        subtotal = Math.round((grandTotal / (1 + taxRate / 100)) * 100) / 100;
+                        gstAmount = Math.round((grandTotal - subtotal) * 100) / 100;
+                    } else if (taxRate > 0) {
+                        gstAmount = Math.round(((subtotal * taxRate) / 100) * 100) / 100;
+                        if (Math.abs(grandTotal - subtotal) < 0.01) {
+                            grandTotal = Math.round((subtotal + gstAmount) * 100) / 100;
+                        }
+                    }
+
+                    const sgstRate = isInterState ? 0 : taxRate / 2;
+                    const cgstRate = isInterState ? 0 : taxRate / 2;
+                    const igstRate = isInterState ? taxRate : 0;
+                    const sgstAmount = isInterState ? 0 : Math.round((gstAmount / 2) * 100) / 100;
+                    const cgstAmount = isInterState ? 0 : Math.round((gstAmount - sgstAmount) * 100) / 100;
+                    const igstAmount = isInterState ? gstAmount : 0;
+
+                    const linkedSku = item.productId ? skuById.get(String(item.productId)) : "";
+                    const sku = linkedSku || item.sku || item.itemCode || inv.invoiceNumber || "INV";
+
+                    invoiceSales.push({
+                        _id: `inv_${inv._id}_${idx}`,
+                        userId: inv.userId,
+                        inventoryItemId: item.productId || inv._id,
+                        itemName: item.productName || "Item",
+                        sku,
+                        invoiceNumber: inv.invoiceNumber,
+                        customerName: inv.customerName || "",
+                        paymentMethod: inv.paymentMethod || "cash",
+                        quantitySold: qty,
+                        unitPrice,
+                        subtotal,
+                        sgstRate,
+                        cgstRate,
+                        igstRate,
+                        sgstAmount,
+                        cgstAmount,
+                        igstAmount,
+                        gstRate: taxRate,
+                        gstAmount,
+                        grandTotal,
+                        stateOfSupply: inv.stateOfSupply || "",
+                        saleDate
+                    });
+                });
+            }
+        }
+
+        const sales = [...directSales, ...invoiceSales].sort(
+            (a, b) => new Date(b.saleDate || 0).getTime() - new Date(a.saleDate || 0).getTime()
+        );
         res.json({ sales });
     } catch (error) {
         console.error("Error fetching sales:", error);
@@ -399,22 +495,125 @@ router.get("/sales", verifyToken, async (req, res) => {
     }
 });
 
-// ✅ DELETE route
+// ✅ DELETE route (cascades cleanup to direct sales & Purchase Invoices History)
 router.delete("/:id", verifyToken, async (req, res) => {
     try {
         const { id } = req.params;
-        const deletedItem = await InventoryItem.findOneAndDelete({ _id: id, userId: req.user.id });
+        const userIdStr = String(req.user.id);
+        const userObjectId = mongoose.Types.ObjectId.isValid(userIdStr)
+            ? new mongoose.Types.ObjectId(userIdStr)
+            : null;
+        const userScope = userObjectId ? { $in: [userIdStr, userObjectId] } : userIdStr;
+
+        const deletedItem = await InventoryItem.findOneAndDelete({ _id: id, userId: userScope });
 
         if (!deletedItem) {
             return res.status(404).json({ message: "Item not found or unauthorized" });
         }
 
-        // Remove associated automated bookkeeping entry if any
+        // 1. Remove associated automated bookkeeping entry if any
         await removeAutomatedBookkeepingEntry({
             userId: req.user.id,
             referenceId: `inv_add_${id}`
         });
 
+        // 2. Remove direct inventory Sale records linked to this item
+        const directSales = await Sale.find({ userId: userScope, inventoryItemId: deletedItem._id }).select("_id").lean();
+        if (directSales.length > 0) {
+            const saleRefIds = directSales.map(s => `inv_sale_${s._id}`);
+            await Promise.all([
+                Sale.deleteMany({ userId: userScope, inventoryItemId: deletedItem._id }),
+                BookkeepingEntry.deleteMany({ userId: userScope, referenceId: { $in: saleRefIds } })
+            ]);
+        }
+
+        // 3. Remove or update matching Purchase Invoices in Purchase History
+        const PurchaseInvoice = mongoose.models.PurchaseInvoice;
+        if (PurchaseInvoice) {
+            const skuLower = String(deletedItem.sku || "").trim().toLowerCase();
+            const nameLower = String(deletedItem.itemName || "").trim().toLowerCase();
+
+            const matchesDeletedItem = (piItem) => {
+                const codeLower = String(piItem?.itemCode || "").trim().toLowerCase();
+                const piNameLower = String(piItem?.itemName || "").trim().toLowerCase();
+                if (skuLower && codeLower && codeLower === skuLower) return true;
+                if (nameLower && piNameLower && piNameLower === nameLower) return true;
+                return false;
+            };
+
+            const candidatePurchases = await PurchaseInvoice.find({ userId: userScope });
+            for (const pur of candidatePurchases) {
+                if (!Array.isArray(pur.items) || !pur.items.some(matchesDeletedItem)) continue;
+
+                const remainingItems = pur.items.filter(piItem => !matchesDeletedItem(piItem));
+                if (remainingItems.length === 0) {
+                    await PurchaseInvoice.deleteOne({ _id: pur._id });
+
+                    const refIds = [
+                        `purchase_inv_${pur._id}`,
+                        pur.billNo ? `purchase_inv_${pur.billNo}` : null,
+                        `purchase_${pur._id}`,
+                        pur.billNo ? `purchase_${pur.billNo}` : null
+                    ].filter(Boolean);
+                    const escapedBillNo = pur.billNo
+                        ? String(pur.billNo).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+                        : "";
+                    await BookkeepingEntry.deleteMany({
+                        userId: userScope,
+                        $or: [
+                            { referenceId: { $in: refIds } },
+                            ...(escapedBillNo ? [{ description: new RegExp(`Purchase Invoice ${escapedBillNo}\\b`, "i") }] : [])
+                        ]
+                    });
+                } else {
+                    const isInterState = pur.businessState && pur.stateOfSupply &&
+                        String(pur.businessState).trim().toLowerCase() !== String(pur.stateOfSupply).trim().toLowerCase();
+
+                    let newSub = 0;
+                    let newTax = 0;
+                    remainingItems.forEach(it => {
+                        const qty = Number(it.quantity) || 0;
+                        const price = Number(it.pricePerUnit) || 0;
+                        const discPct = Number(it.discountPercent) || 0;
+                        const rate = Number(it.taxPercent) || 0;
+                        const netLine = Math.max(0, qty * price * (1 - discPct / 100));
+                        const lineSub = it.priceWithTax && rate > 0 ? netLine / (1 + rate / 100) : netLine;
+                        const lineTax = (lineSub * rate) / 100;
+                        newSub += lineSub;
+                        newTax += lineTax;
+                    });
+
+                    pur.items = remainingItems;
+                    pur.subtotal = Math.round(newSub * 100) / 100;
+                    pur.totalTax = Math.round(newTax * 100) / 100;
+                    pur.totalSgst = isInterState ? 0 : Math.round((pur.totalTax / 2) * 100) / 100;
+                    pur.totalCgst = isInterState ? 0 : Math.round((pur.totalTax - pur.totalSgst) * 100) / 100;
+                    pur.totalIgst = isInterState ? pur.totalTax : 0;
+                    pur.total = Math.round((pur.subtotal + pur.totalTax) * 100) / 100;
+                    const paidAmt = Math.min(pur.total, Math.max(0, Number(pur.paid) || 0));
+                    pur.paid = paidAmt;
+                    pur.balance = Math.max(0, Math.round((pur.total - paidAmt) * 100) / 100);
+                    if (pur.status !== "draft" && pur.status !== "cancelled") {
+                        pur.status = pur.balance <= 0 && pur.total > 0 ? "paid" : "completed";
+                    }
+                    await pur.save();
+
+                    if (pur.status !== "draft") {
+                        await upsertAutomatedBookkeepingEntry({
+                            userId: req.user.id,
+                            date: pur.billDate ? new Date(pur.billDate) : new Date(),
+                            description: `Purchase Invoice ${pur.billNo} from ${pur.supplierName}`,
+                            category: "Purchases",
+                            amount: pur.total || pur.subtotal,
+                            type: "expense",
+                            referenceId: `purchase_inv_${pur._id}`
+                        });
+                    }
+                }
+            }
+        }
+
+        invalidateFinanceCache(req.user.id);
         res.json({ message: "Item deleted successfully" });
     } catch (error) {
         res.status(500).json({ message: "Error deleting item", error });

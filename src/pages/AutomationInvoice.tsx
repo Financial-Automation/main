@@ -411,8 +411,9 @@ const AutomationInvoice = () => {
     pricePerUnit: 0,
     priceWithTax: false,
     discountPercent: 0,
-    taxPercent: 18
+    taxPercent: 0
   });
+  const [priceTaxMode, setPriceTaxMode] = useState<'without_tax' | 'with_tax'>('without_tax');
 
   // Track max available quantity for selected inventory item
   const [selectedInventoryMaxQty, setSelectedInventoryMaxQty] = useState<number | null>(null);
@@ -1418,7 +1419,7 @@ const AutomationInvoice = () => {
       priceWithTax: newItem.priceWithTax || false,
       discountPercent: newItem.discountPercent || 0,
       discountAmount: calculatedItem.discountAmount || 0,
-      taxPercent: newItem.taxPercent || 0,
+      taxPercent: priceTaxMode === 'without_tax' ? 0 : (newItem.taxPercent || 0),
       taxAmount: calculatedItem.taxAmount || 0,
       sgstRate: calculatedItem.sgstRate || 0,
       sgstAmount: calculatedItem.sgstAmount || 0,
@@ -1467,8 +1468,9 @@ const AutomationInvoice = () => {
       pricePerUnit: 0,
       priceWithTax: false,
       discountPercent: 0,
-      taxPercent: 18
+      taxPercent: 0
     });
+    setPriceTaxMode('without_tax');
     setSelectedInventoryMaxQty(null);
 
     toast.success("Item added to invoice");
@@ -1486,8 +1488,9 @@ const AutomationInvoice = () => {
       pricePerUnit: 0,
       priceWithTax: false,
       discountPercent: 0,
-      taxPercent: 18
+      taxPercent: 0
     });
+    setPriceTaxMode('without_tax');
     setSelectedInventoryMaxQty(null);
     toast.info("Item form cleared");
   };
@@ -1505,7 +1508,7 @@ const AutomationInvoice = () => {
       pricePerUnit: inventoryItem.price,
       priceWithTax: false,
       discountPercent: 0,
-      taxPercent: inventoryItem.gstRate || 18
+      taxPercent: priceTaxMode === 'without_tax' ? 0 : (inventoryItem.gstRate || 18)
     });
     setSelectedInventoryMaxQty(inventoryItem.quantity);
     setInventorySearchTerm("");
@@ -2007,8 +2010,9 @@ const AutomationInvoice = () => {
       pricePerUnit: 0,
       priceWithTax: false,
       discountPercent: 0,
-      taxPercent: 18
+      taxPercent: 0
     });
+    setPriceTaxMode('without_tax');
     setSelectedInventoryMaxQty(null);
   };
 
@@ -3339,9 +3343,9 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                     <div className="space-y-2">
                       <Label className="text-slate-800 text-sm font-semibold">Tax %</Label>
                       <Select 
-                        value={newItem.priceWithTax ? (newItem.taxPercent?.toString() || "18") : "0"} 
+                        value={priceTaxMode === 'without_tax' ? "0" : (newItem.taxPercent?.toString() || "18")} 
                         onValueChange={(val) => setNewItem(prev => ({ ...prev, taxPercent: parseFloat(val) }))}
-                        disabled={!newItem.priceWithTax}
+                        disabled={priceTaxMode === 'without_tax'}
                       >
                         <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-300">
                           <SelectValue />
@@ -3357,8 +3361,19 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                     <div className="space-y-2">
                       <Label className="text-slate-800 text-sm font-semibold">Price Type</Label>
                       <Select
-                        value={newItem.priceWithTax ? 'with_tax' : 'without_tax'}
-                        onValueChange={(val) => setNewItem(prev => ({ ...prev, priceWithTax: val === 'with_tax' }))}
+                        value={priceTaxMode}
+                        onValueChange={(val: 'without_tax' | 'with_tax') => {
+                          setPriceTaxMode(val);
+                          if (val === 'without_tax') {
+                            setNewItem(prev => ({ ...prev, priceWithTax: false, taxPercent: 0 }));
+                          } else {
+                            setNewItem(prev => ({
+                              ...prev,
+                              priceWithTax: false,
+                              taxPercent: prev.taxPercent && prev.taxPercent > 0 ? prev.taxPercent : 18
+                            }));
+                          }
+                        }}
                       >
                         <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-300">
                           <SelectValue />
@@ -3379,23 +3394,37 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                           ? 'bg-orange-100 text-orange-800 border border-orange-200'
                           : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                           }`}>
-                          {isInterStateTransaction()
-                            ? `Inter-State: ${currentInvoice.businessState || BUSINESS_STATE} → ${currentInvoice.stateOfSupply} (IGST ${newItem.taxPercent || 0}%)`
-                            : `Intra-State: ${currentInvoice.stateOfSupply} (SGST ${(newItem.taxPercent || 0) / 2}% + CGST ${(newItem.taxPercent || 0) / 2}%)`
-                          }
-                          {newItem.priceWithTax ? ' [Inclusive of Tax]' : ' [Exclusive of Tax]'}
+                          {priceTaxMode === 'without_tax' || (itemPreview.taxAmount || 0) <= 0 ? (
+                            <>
+                              {isInterStateTransaction()
+                                ? `Inter-State: ${currentInvoice.businessState || BUSINESS_STATE} → ${currentInvoice.stateOfSupply}`
+                                : `Intra-State: ${currentInvoice.stateOfSupply}`
+                              }
+                              {' [Without Tax]'}
+                            </>
+                          ) : (
+                            <>
+                              {isInterStateTransaction()
+                                ? `Inter-State: ${currentInvoice.businessState || BUSINESS_STATE} → ${currentInvoice.stateOfSupply} (IGST ${newItem.taxPercent || 0}%)`
+                                : `Intra-State: ${currentInvoice.stateOfSupply} (SGST ${(newItem.taxPercent || 0) / 2}% + CGST ${(newItem.taxPercent || 0) / 2}%)`
+                              }
+                              {' [With Tax]'}
+                            </>
+                          )}
                         </div>
                       )}
                       <div className="flex justify-between items-center text-slate-800">
                         <div className="flex flex-wrap gap-3 text-sm">
                           <span>Disc: <span className="font-semibold">₹{(itemPreview.discountAmount || 0).toFixed(2)}</span></span>
-                          {isInterStateTransaction() ? (
-                            <span>IGST ({newItem.taxPercent || 0}%): <span className="font-semibold text-orange-700">₹{(itemPreview.igstAmount || 0).toFixed(2)}</span></span>
-                          ) : (
-                            <>
-                              <span>SGST ({(newItem.taxPercent || 0) / 2}%): <span className="font-semibold text-emerald-700">₹{(itemPreview.sgstAmount || 0).toFixed(2)}</span></span>
-                              <span>CGST ({(newItem.taxPercent || 0) / 2}%): <span className="font-semibold text-emerald-700">₹{(itemPreview.cgstAmount || 0).toFixed(2)}</span></span>
-                            </>
+                          {priceTaxMode !== 'without_tax' && (itemPreview.taxAmount || 0) > 0 && (
+                            isInterStateTransaction() ? (
+                              <span>IGST ({newItem.taxPercent || 0}%): <span className="font-semibold text-orange-700">₹{(itemPreview.igstAmount || 0).toFixed(2)}</span></span>
+                            ) : (
+                              <>
+                                <span>SGST ({(newItem.taxPercent || 0) / 2}%): <span className="font-semibold text-emerald-700">₹{(itemPreview.sgstAmount || 0).toFixed(2)}</span></span>
+                                <span>CGST ({(newItem.taxPercent || 0) / 2}%): <span className="font-semibold text-emerald-700">₹{(itemPreview.cgstAmount || 0).toFixed(2)}</span></span>
+                              </>
+                            )
                           )}
                         </div>
                         <span className="text-lg font-bold text-slate-950">₹{(itemPreview.amount || 0).toFixed(2)}</span>
@@ -3664,10 +3693,12 @@ Balance: ₹${currentInvoice.balance.toFixed(2)}`;
                     </div>
                   )}
 
-                  <div className="flex justify-between items-center text-sm border-t border-slate-200 pt-2">
-                    <span className="text-slate-600 font-semibold">Total Tax</span>
-                    <span className="text-slate-900">₹{currentInvoice.totalTax.toFixed(2)}</span>
-                  </div>
+                  {currentInvoice.totalTax > 0 && (
+                    <div className="flex justify-between items-center text-sm border-t border-slate-200 pt-2">
+                      <span className="text-slate-600 font-semibold">Total Tax</span>
+                      <span className="text-slate-900">₹{currentInvoice.totalTax.toFixed(2)}</span>
+                    </div>
+                  )}
 
                   {currentInvoice.shippingCharges > 0 && (
                     <div className="flex justify-between items-center text-sm">

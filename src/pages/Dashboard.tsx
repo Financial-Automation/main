@@ -546,12 +546,12 @@ const Dashboard = () => {
       String(inv.billNo || '').startsWith('BILL');
 
     const salesInvoices = allInvoices.filter(inv => !inv.isDeleted && inv.status !== 'cancelled' && !isPurchaseInv(inv));
-    const invPurchases = allInvoices.filter(inv => !inv.isDeleted && inv.status !== 'cancelled' && isPurchaseInv(inv));
+    const invPurchases = allInvoices.filter(inv => !inv.isDeleted && inv.status !== 'cancelled' && inv.status !== 'draft' && isPurchaseInv(inv));
 
     // Combine purchase invoices from both allPurchaseInvoices and any purchase in allInvoices (deduped)
     const purchaseMap = new Map();
     allPurchaseInvoices.forEach(p => {
-      if (!p.isDeleted && p.status !== 'cancelled') {
+      if (!p.isDeleted && p.status !== 'cancelled' && p.status !== 'draft') {
         const key = p._id || p.id || p.billNo || p.invoiceNo;
         if (key) purchaseMap.set(key, p);
       }
@@ -627,20 +627,31 @@ const Dashboard = () => {
       ? allOpenInvoiceReceivables 
       : periodInvoiceReceivables;
 
-    // Calculate Payables (total unpaid balance WE owe to suppliers)
+    // Calculate Payables (strictly open unpaid / credit purchase bills entered in Inventory)
+    const getPendingPayable = (inv: any) => {
+      if (inv.status === 'draft' || inv.status === 'cancelled') return 0;
+      const isCredit = Boolean(inv.isCredit) || isCreditMethod(inv.paymentMethod || inv.saleType);
+      const total = Number(inv.total ?? inv.grandTotal ?? 0);
+      const paid = Number(inv.paid !== undefined ? inv.paid : (inv.amountPaid || 0));
+      const bal = getInvBalance(inv);
+
+      if (!isCredit && inv.status === 'paid' && bal <= 0) return 0;
+      if (bal <= 0 && paid >= total && total > 0) return 0;
+      if (isCredit && paid === 0) return total;
+      return Math.max(0, bal);
+    };
+
     // 1. In-period open purchase bills
     const periodPurchasePayables = filteredPurchases.reduce((sum, inv) => {
-      if (inv.status === 'paid') return sum;
-      return sum + getInvBalance(inv);
+      return sum + getPendingPayable(inv);
     }, 0);
 
     // 2. All open purchase bills across all time (balance sheet liability)
     const allOpenPurchasePayables = combinedPurchases.reduce((sum, inv) => {
-      if (inv.status === 'paid') return sum;
-      return sum + getInvBalance(inv);
+      return sum + getPendingPayable(inv);
     }, 0);
 
-    const purchasePayables = periodPurchasePayables > 0 ? periodPurchasePayables : allOpenPurchasePayables;
+    const purchasePayables = allOpenPurchasePayables > 0 ? allOpenPurchasePayables : periodPurchasePayables;
 
     const revenue = filteredInvoices.reduce((sum, inv) => sum + (inv.grandTotal || inv.total || 0), 0);
     const purchaseExpenses = filteredPurchases.reduce((sum, inv) => sum + (inv.total || inv.grandTotal || 0), 0);
@@ -659,25 +670,20 @@ const Dashboard = () => {
       ? invoiceReceivables 
       : (salesInvoices.length === 0 && cfGen?.cashFlow?.receivables > 0 ? cfGen.cashFlow.receivables : 0);
 
-    const calcPayables = purchasePayables > 0
-      ? purchasePayables
-      : ((cfGen?.cashFlow?.payables && cfGen.cashFlow.payables > 0)
-          ? cfGen.cashFlow.payables
-          : (purchaseExpenses > 0
-              ? purchaseExpenses
-              : (bkExpense > 0
-                  ? bkExpense
-                  : (allPurchaseExpenses > 0
-                      ? allPurchaseExpenses
-                      : allBkExpense))));
+    // Total Payables: STRICTLY pending / credit balance from Inventory purchase bills.
+    // Never fall back to paid purchases, cashflow statements, or bookkeeping expenses.
+    const calcPayables = purchasePayables > 0 ? purchasePayables : 0;
 
     const netProf = plGen?.netProfit !== undefined ? plGen.netProfit : (bkIncome - bkExpense);
+    const topNetProf = plGen?.cashNetProfit !== undefined ? plGen.cashNetProfit : (bkIncome - bkExpense);
+
+    const netGstPayable = Number(gstAnalyticsData?.gstSummary?.gstPayable ?? cfGen?.cashFlow?.gstPayable ?? 0);
 
     setDashboardStats([
       { title: "Total Receivables", amount: formatCurrency(calcReceivables), trend: "", isPositive: true, hasData: true, iconColor: "text-[#006aff]", icon: TrendingUp },
       { title: "Total Payables", amount: formatCurrency(calcPayables), trend: "", isPositive: true, hasData: true, iconColor: "text-[#f0483e]", icon: Receipt },
-      { title: "Net Profit", amount: formatCurrency(netProf), trend: "", isPositive: netProf >= 0, hasData: netProf !== 0, iconColor: "text-[#00b365]", icon: BarChart2 },
-      { title: "GST Payable", amount: (cfGen?.cashFlow?.gstPayable && cfGen.cashFlow.gstPayable > 0) ? formatCurrency(cfGen.cashFlow.gstPayable) : "₹0.00", trend: "", isPositive: true, hasData: (cfGen?.cashFlow?.gstPayable !== undefined && cfGen.cashFlow.gstPayable > 0), iconColor: "text-[#0288d1]", icon: Receipt },
+      { title: "Net Profit", amount: formatCurrency(topNetProf), trend: "", isPositive: topNetProf >= 0, hasData: topNetProf !== 0, iconColor: "text-[#00b365]", icon: BarChart2 },
+      { title: "GST Payable", amount: netGstPayable > 0 ? formatCurrency(netGstPayable) : "₹0.00", trend: "", isPositive: true, hasData: netGstPayable > 0, iconColor: "text-[#0288d1]", icon: Receipt },
     ]);
 
     setPlSummaryData({
@@ -749,7 +755,7 @@ const Dashboard = () => {
       ]);
     }
 
-  }, [allInvoices, allPurchaseInvoices, allPayrolls, allBalanceSheets, selectedPeriod, allBookkeepingEntries, liveBalanceSheetData, liveFinancialRatiosData]);
+  }, [allInvoices, allPurchaseInvoices, allPayrolls, allBalanceSheets, selectedPeriod, allBookkeepingEntries, liveBalanceSheetData, liveFinancialRatiosData, gstAnalyticsData, plGen, cfGen]);
 
   const formatYAxis = (val: number) => {
     if (val >= 10000000) return `${(val / 10000000).toFixed(1)}Cr`;
@@ -792,38 +798,76 @@ const Dashboard = () => {
     return { revenueLinePath: path, revenueMax: maxVal, revenueXLabels: xLabels };
   }, [allInvoices, selectedPeriod]);
 
-  const { cashFlowBars, cashFlowMax, cashFlowXLabels } = useMemo(() => {
-    const filteredInvoices = allInvoices.filter(inv => isDateInPeriod(inv.invoiceDate, selectedPeriod));
-    const filteredPurchases = allPurchaseInvoices.filter(inv => isDateInPeriod(inv.createdAt || inv.billDate, selectedPeriod));
-    
-    const allDates = [
-      ...filteredInvoices.map(i => i.invoiceDate),
-      ...filteredPurchases.map(p => p.createdAt || p.billDate)
-    ].filter(Boolean).map(d => new Date(d).getTime());
+  const { cashFlowBars, cashFlowMax, cashFlowXLabels, predictedCashBar } = useMemo(() => {
+    const filteredInvoices = allInvoices.filter(inv =>
+      !inv.isDeleted &&
+      inv.status !== 'cancelled' &&
+      inv.status !== 'draft' &&
+      isDateInPeriod(inv.invoiceDate || inv.createdAt, selectedPeriod)
+    );
+    const filteredPurchases = allPurchaseInvoices.filter(p =>
+      !p.isDeleted &&
+      p.status !== 'cancelled' &&
+      p.status !== 'draft' &&
+      isDateInPeriod(p.createdAt || p.billDate, selectedPeriod)
+    );
+    const manualBkEntries = allBookkeepingEntries.filter(entry =>
+      !entry.isDeleted &&
+      !String(entry.referenceId || '').startsWith('invoice_') &&
+      !String(entry.referenceId || '').startsWith('purchase_inv_') &&
+      isDateInPeriod(entry.date, selectedPeriod)
+    );
 
-    if (!allDates.length) return { cashFlowBars: null, cashFlowMax: 0, cashFlowXLabels: [] };
+    const hasCashMovement =
+      filteredInvoices.some(inv => (Number(inv.amountPaid ?? inv.paid) || 0) > 0) ||
+      filteredPurchases.some(p => (Number(p.paid) || 0) > 0) ||
+      manualBkEntries.some(e => (Number(e.amount) || 0) > 0);
 
-    const minTime = Math.min(...allDates);
-    const maxTime = Math.max(...allDates);
-    const diff = maxTime - minTime || 1;
-    const bucketSize = diff / 6;
+    if (!hasCashMovement) {
+      return { cashFlowBars: null, cashFlowMax: 0, cashFlowXLabels: [], predictedCashBar: null };
+    }
+
+    const now = new Date();
+    let periodStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    let periodEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
+    if (selectedPeriod === "last-month") {
+      periodStart = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
+      periodEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999).getTime();
+    } else if (selectedPeriod === "this-quarter") {
+      const q = Math.floor(now.getMonth() / 3);
+      periodStart = new Date(now.getFullYear(), q * 3, 1).getTime();
+      periodEnd = new Date(now.getFullYear(), (q + 1) * 3, 0, 23, 59, 59, 999).getTime();
+    } else if (selectedPeriod === "this-year") {
+      periodStart = new Date(now.getFullYear(), 0, 1).getTime();
+      periodEnd = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999).getTime();
+    }
+
+    const bucketSize = Math.max(1, (periodEnd - periodStart) / 6);
 
     const buckets = Array.from({ length: 6 }, (_, idx) => {
-      const start = minTime + idx * bucketSize;
-      const end = start + bucketSize;
-      
+      const start = periodStart + idx * bucketSize;
+      const end = idx === 5 ? periodEnd : start + bucketSize;
+
       const invoicesInBucket = filteredInvoices.filter(inv => {
-        const t = new Date(inv.invoiceDate).getTime();
+        const t = new Date(inv.invoiceDate || inv.createdAt).getTime();
         return t >= start && t <= end;
       });
-
       const purchasesInBucket = filteredPurchases.filter(p => {
         const t = new Date(p.createdAt || p.billDate).getTime();
         return t >= start && t <= end;
       });
+      const bkInBucket = manualBkEntries.filter(e => {
+        const t = new Date(e.date).getTime();
+        return t >= start && t <= end;
+      });
 
-      const inflow = invoicesInBucket.reduce((sum, inv) => sum + (inv.amountPaid || 0), 0);
-      const outflow = purchasesInBucket.reduce((sum, p) => sum + (p.total || 0), 0);
+      const inflow =
+        invoicesInBucket.reduce((sum, inv) => sum + Math.max(0, Number(inv.amountPaid ?? inv.paid) || 0), 0) +
+        bkInBucket.reduce((sum, e) => (String(e.type).toLowerCase() === 'income' ? sum + toNumber(e.amount) : sum), 0);
+
+      const outflow =
+        purchasesInBucket.reduce((sum, p) => sum + Math.max(0, Number(p.paid) || 0), 0) +
+        bkInBucket.reduce((sum, e) => (String(e.type).toLowerCase() === 'expense' ? sum + toNumber(e.amount) : sum), 0);
 
       const labelDate = new Date(start + bucketSize / 2);
       const label = labelDate.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
@@ -831,18 +875,36 @@ const Dashboard = () => {
       return { inflow, outflow, label };
     });
 
-    const maxVal = Math.max(...buckets.map(b => Math.max(b.inflow, b.outflow)), 1000);
+    const activeBuckets = buckets.filter(b => b.inflow > 0 || b.outflow > 0);
+    const predInflow = activeBuckets.length
+      ? activeBuckets.reduce((s, b) => s + b.inflow, 0) / activeBuckets.length
+      : 0;
+    const predOutflow = activeBuckets.length
+      ? activeBuckets.reduce((s, b) => s + b.outflow, 0) / activeBuckets.length
+      : 0;
+
+    const maxVal = Math.max(...buckets.map(b => Math.max(b.inflow, b.outflow)), predInflow, predOutflow, 1000);
     const bars = buckets.map(b => ({
       inflowHeight: `${(b.inflow / maxVal) * 100}%`,
       outflowHeight: `${(b.outflow / maxVal) * 100}%`,
       inflowVal: b.inflow.toLocaleString("en-IN"),
       outflowVal: b.outflow.toLocaleString("en-IN")
     }));
-    
+
     const xLabels = buckets.map(b => b.label);
 
-    return { cashFlowBars: bars, cashFlowMax: maxVal, cashFlowXLabels: xLabels };
-  }, [allInvoices, allPurchaseInvoices, selectedPeriod]);
+    return {
+      cashFlowBars: bars,
+      cashFlowMax: maxVal,
+      cashFlowXLabels: xLabels,
+      predictedCashBar: {
+        inflowHeight: `${(predInflow / maxVal) * 100}%`,
+        outflowHeight: `${(predOutflow / maxVal) * 100}%`,
+        inflowVal: Math.round(predInflow).toLocaleString("en-IN"),
+        outflowVal: Math.round(predOutflow).toLocaleString("en-IN")
+      }
+    };
+  }, [allInvoices, allPurchaseInvoices, allBookkeepingEntries, selectedPeriod]);
 
   const profileName = useMemo(() => {
     if (!user?.email) return "User";
@@ -1976,10 +2038,10 @@ const Dashboard = () => {
                                 <div className="bg-[#f0483e] w-full rounded-t-full transition-opacity hover:opacity-80 shadow-sm" style={{ height: bar.outflowHeight }} title={`Outflow: ₹${bar.outflowVal}`}></div>
                               </div>
                             ))}
-                            {/* AI Prediction Dummy Bar */}
+                            {/* AI Prediction Bar */}
                             <div className="flex gap-1.5 w-[8%] h-full items-end pb-[1px] relative z-10 opacity-70">
-                              <div className="bg-[#00b365]/40 w-full rounded-t-full border border-dashed border-[#00b365]" style={{ height: "70%" }} title="Predicted Inflow"></div>
-                              <div className="bg-[#f0483e]/40 w-full rounded-t-full border border-dashed border-[#f0483e]" style={{ height: "40%" }} title="Predicted Outflow"></div>
+                              <div className="bg-[#00b365]/40 w-full rounded-t-full border border-dashed border-[#00b365]" style={{ height: predictedCashBar?.inflowHeight || "0%" }} title={`Predicted Inflow: ₹${predictedCashBar?.inflowVal || "0"}`}></div>
+                              <div className="bg-[#f0483e]/40 w-full rounded-t-full border border-dashed border-[#f0483e]" style={{ height: predictedCashBar?.outflowHeight || "0%" }} title={`Predicted Outflow: ₹${predictedCashBar?.outflowVal || "0"}`}></div>
                             </div>
                           </div>
                         </div>
@@ -2242,7 +2304,14 @@ const Dashboard = () => {
                        </div>
                     </div>
                     <div className="flex justify-between items-center p-5 mt-1 bg-gradient-to-r from-[#fdf2f2]/90 to-white/90 rounded-[22px] border border-white shadow-[0_8px_20px_rgba(240,72,62,0.08),inset_0_1px_1.5px_rgba(255,255,255,1)]">
-                       <span className="text-[16px] font-bold text-[#f0483e]">Net GST Payable</span>
+                       <div>
+                         <span className="text-[16px] font-bold text-[#f0483e]">Net GST Payable</span>
+                         {(gstAnalyticsData?.gstSummary?.gstPayable || 0) === 0 && (gstAnalyticsData?.gstSummary?.gstReceivable || 0) > 0 && (
+                           <p className="text-[11px] font-semibold text-[#00b365] mt-0.5">
+                             Excess ITC Credit: {formatCurrency(gstAnalyticsData.gstSummary.gstReceivable)}
+                           </p>
+                         )}
+                       </div>
                        <span className="text-[20px] font-bold text-[#f0483e] tabular-nums">
                          {formatCurrency(gstAnalyticsData?.gstSummary?.gstPayable || 0)}
                        </span>

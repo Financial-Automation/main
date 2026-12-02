@@ -6,6 +6,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import jwt from "jsonwebtoken";
 import { upsertAutomatedBookkeepingEntry, removeAutomatedBookkeepingEntry } from "../utils/bookkeepingHelper.js";
+import { invalidateFinanceCache } from "../utils/financeAggregator.js";
 import Invoice from "../models/Invoice.js";
 import BookkeepingEntry from "../models/BookkeepingEntry.js";
 import Payment from "../models/Payment.js";
@@ -219,9 +220,12 @@ router.post("/create", verifyToken, async (req, res) => {
     invoiceData.amountPaid = validatedData.amountPaid;
     invoiceData.balanceDue = validatedData.balanceDue;
     invoiceData.paymentStatus = validatedData.paymentStatus;
+    const isCreditCreation = String(invoiceData.paymentMethod || invoiceData.saleType || "").trim().toLowerCase() === "credit" || Boolean(invoiceData.isCredit);
     if (invoiceData.balanceDue === 0 && invoiceData.grandTotal > 0) {
       invoiceData.status = 'paid';
     } else if (invoiceData.amountPaid > 0 && invoiceData.status === 'draft') {
+      invoiceData.status = 'sent';
+    } else if (!invoiceData.status && isCreditCreation) {
       invoiceData.status = 'sent';
     }
 
@@ -451,7 +455,8 @@ router.get("/receivables-payables", verifyToken, async (req, res) => {
       }).select("invoiceNumber customerName grandTotal amountPaid balanceDue invoiceDate dueDate paymentStatus status").lean(),
       PurchaseInvoice ? PurchaseInvoice.find({
         $or: [{ userId: userObjectId }, { userId: userIdStr }],
-        isDeleted: { $ne: true }
+        isDeleted: { $ne: true },
+        status: { $nin: ["cancelled", "paid", "draft"] }
       }).select("billNo supplierName total paid balance createdAt").lean() : Promise.resolve([])
     ]);
 
@@ -824,6 +829,7 @@ router.delete("/:id", verifyToken, async (req, res) => {
         { description: new RegExp(`Sales Invoice ${invoiceToDelete.invoiceNumber}\\b`, 'i') }
       ]
     });
+    if (invUserId) invalidateFinanceCache(invUserId);
 
     // 2. Remove Payments recorded against this invoice
     await Payment.deleteMany({

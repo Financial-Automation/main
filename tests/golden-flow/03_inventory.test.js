@@ -96,6 +96,70 @@ export async function runInventoryRegression() {
   assert.strictEqual(restoreRes.body.currentStock, 90, "Stock after restoring 15 should be back to 90");
   console.log("   ✓ Reserve and restore stock operations verified successfully.");
 
+  // Step 6b: Test Inventory Sales History includes finalized Sales Invoices (excluding drafts)
+  const finalInvRes = await request("/invoice/create", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` }
+  }, {
+    invoiceNumber: `INV-SALHIST-${timestamp}`,
+    invoiceDate: new Date().toISOString(),
+    dueDate: new Date().toISOString(),
+    businessName: "Inventory Test Corp",
+    customerName: "Walk-in Buyer",
+    items: [{
+      productId: itemId,
+      productName: "Regression Test Laptop",
+      quantity: 2,
+      unitPrice: 50000,
+      taxRate: 18,
+      total: 118000
+    }],
+    subtotal: 100000,
+    taxAmount: 18000,
+    sgst: 9000,
+    cgst: 9000,
+    igst: 0,
+    grandTotal: 118000,
+    amountPaid: 118000,
+    balanceDue: 0,
+    paymentMethod: "cash",
+    status: "paid"
+  });
+  assert.strictEqual(finalInvRes.status, 201, "Finalized invoice creation for sales history check failed");
+
+  const draftInvRes = await request("/invoice/create", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` }
+  }, {
+    invoiceNumber: `INV-DRAFT-${timestamp}`,
+    invoiceDate: new Date().toISOString(),
+    dueDate: new Date().toISOString(),
+    businessName: "Inventory Test Corp",
+    customerName: "Draft Buyer",
+    items: [{ productId: itemId, productName: "Draft Laptop", quantity: 1, unitPrice: 1000, taxRate: 0, total: 1000 }],
+    subtotal: 1000,
+    taxAmount: 0,
+    grandTotal: 1000,
+    amountPaid: 0,
+    balanceDue: 1000,
+    paymentMethod: "credit",
+    status: "draft"
+  });
+  assert.strictEqual(draftInvRes.status, 201, "Draft invoice creation failed");
+
+  const salesHistRes = await request("/inventory/sales", {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  assert.strictEqual(salesHistRes.status, 200, "GET /inventory/sales failed");
+  const salesRows = salesHistRes.body.sales || [];
+  const invSaleRow = salesRows.find(s => s.invoiceNumber === `INV-SALHIST-${timestamp}`);
+  assert.ok(invSaleRow, "Finalized sales invoice line item MUST appear in Inventory Sales History");
+  assert.strictEqual(invSaleRow.quantitySold, 2, "Sales History invoice item quantity must match 2");
+  assert.strictEqual(invSaleRow.sku, sku, "Sales History invoice item must resolve linked SKU");
+  const draftRow = salesRows.find(s => s.invoiceNumber === `INV-DRAFT-${timestamp}`);
+  assert.strictEqual(draftRow, undefined, "Draft invoice MUST NOT appear in Inventory Sales History");
+  console.log("   ✓ Inventory Sales History synced with finalized sales invoices (drafts excluded).");
+
   // Step 7: Item Deletion Test
   console.log("\n6. Testing item deletion...");
   const deleteRes = await request(`/inventory/${itemId}`, {

@@ -521,7 +521,7 @@ router.get("/predict", verifyToken, async (req, res) => {
     const monthlyPoints = [];
 
     // Combine manual entries if available
-    if (manualEntries.length >= 2) {
+    if (manualEntries.length >= 1) {
       manualEntries.forEach(entry => {
         monthlyPoints.push({
           label: `${entry.month} ${entry.year}`,
@@ -532,8 +532,9 @@ router.get("/predict", verifyToken, async (req, res) => {
         });
       });
     } else {
-      // Build monthly points from central Bookkeeping collection
-      const BookkeepingEntry = mongoose.model("BookkeepingEntry");
+      // Build monthly points from central Bookkeeping collection (cash basis: exclude unpaid credit payables)
+      const BookkeepingEntry = mongoose.models.BookkeepingEntry || mongoose.model("BookkeepingEntry");
+      const PurchaseInvoice = mongoose.models.PurchaseInvoice;
 
       for (let i = 5; i >= 0; i--) {
         const mStart = new Date(now.getFullYear(), now.getMonth() - i, 1);
@@ -551,6 +552,20 @@ router.get("/predict", verifyToken, async (req, res) => {
           });
           monthInflow = bkEntries.filter(e => e.type === "income" || e.type === "Income").reduce((sum, e) => sum + (e.amount || 0), 0);
           monthOutflow = bkEntries.filter(e => e.type === "expense" || e.type === "Expense").reduce((sum, e) => sum + (e.amount || 0), 0);
+        }
+
+        if (PurchaseInvoice && monthOutflow > 0) {
+          const unpaidPurchases = await PurchaseInvoice.find({
+            $or: [{ userId: userObjectId }, { userId: userId.toString() }],
+            isDeleted: { $ne: true },
+            status: { $nin: ["cancelled", "paid", "draft"] },
+            createdAt: { $gte: mStart, $lte: mEnd }
+          }).select("total paid balance").lean();
+          const unpaidPayable = unpaidPurchases.reduce((sum, inv) => {
+            const bal = inv.balance !== undefined ? Number(inv.balance) : Math.max(0, (Number(inv.total) || 0) - (Number(inv.paid) || 0));
+            return sum + Math.max(0, bal);
+          }, 0);
+          monthOutflow = Math.max(0, monthOutflow - unpaidPayable);
         }
 
         if (monthInflow > 0 || monthOutflow > 0) {
