@@ -3,8 +3,10 @@ import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
 import { checkPlanLimit } from "../utils/authMiddleware.js";
 import { upsertAutomatedBookkeepingEntry, removeAutomatedBookkeepingEntry } from "../utils/bookkeepingHelper.js";
+import BookkeepingEntry from "../models/BookkeepingEntry.js";
 import User from "../models/User.js";
 import { getTotalPayables } from "../utils/financialTools.js";
+import { invalidateFinanceCache } from "../utils/financeAggregator.js";
 
 const router = express.Router();
 
@@ -321,6 +323,8 @@ router.post("/create", verifyToken, async (req, res) => {
             }
         }
 
+        invalidateFinanceCache(req.user.id);
+
         res.status(201).json({
             message: newInvoice.status === 'draft' ? "Purchase invoice drafted!" : "Purchase invoice saved & items added to stock!",
             invoice: newInvoice,
@@ -413,6 +417,8 @@ router.put("/:id", verifyToken, async (req, res) => {
                 referenceId: `purchase_inv_${existingInvoice._id}`
             });
         }
+
+        invalidateFinanceCache(req.user.id);
 
         res.json({
             message: existingInvoice.status === "draft" ? "Purchase invoice draft updated!" : "Purchase invoice updated & items added to stock!",
@@ -538,6 +544,7 @@ router.post("/:id/payment", verifyToken, async (req, res) => {
         }
         
         await invoice.save();
+        invalidateFinanceCache(req.user.id);
         
         res.json({
             message: "Payment recorded successfully",
@@ -559,27 +566,67 @@ router.delete("/:id", verifyToken, async (req, res) => {
             : { billNo: cleanId };
 
         const userIdObj = mongoose.Types.ObjectId.isValid(req.user.id) ? new mongoose.Types.ObjectId(req.user.id) : req.user.id;
+        const userScope = { $in: [req.user.id, userIdObj] };
         const deleted = await PurchaseInvoice.findOneAndDelete({
             ...idFilter,
-            userId: { $in: [req.user.id, userIdObj] }
+            userId: userScope
         });
         if (!deleted) {
             return res.status(404).json({ message: "Purchase invoice not found" });
         }
 
-        // Remove automated Bookkeeping Entry
+        // Remove automated Bookkeeping Entry scoped to this user
         const refIds = [
             `purchase_inv_${deleted._id}`,
-            `purchase_inv_${deleted.billNo}`,
+            deleted.billNo ? `purchase_inv_${deleted.billNo}` : null,
             `purchase_${deleted._id}`,
-            `purchase_${deleted.billNo}`
-        ];
+            deleted.billNo ? `purchase_${deleted.billNo}` : null
+        ].filter(Boolean);
+        const escapedBillNo = deleted.billNo
+            ? String(deleted.billNo).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+            : "";
         await BookkeepingEntry.deleteMany({
+            userId: userScope,
             $or: [
                 { referenceId: { $in: refIds } },
-                { description: new RegExp(`Purchase Invoice ${deleted.billNo}\\b`, 'i') }
+                ...(escapedBillNo ? [{ description: new RegExp(`Purchase Invoice ${escapedBillNo}\\b`, "i") }] : [])
             ]
         });
+
+        // Reverse Inventory stock added by non-draft purchase invoice
+        if (deleted.status !== "draft" && Array.isArray(deleted.items)) {
+            try {
+                const InventoryItem = getInventoryModel();
+                for (const item of deleted.items) {
+                    const qty = Number(item.quantity) || 0;
+                    if (qty <= 0) continue;
+
+                    const searchOr = [];
+                    if (item.itemCode && item.itemCode.trim()) {
+                        searchOr.push({ sku: item.itemCode.trim() });
+                    }
+                    if (item.itemName && item.itemName.trim()) {
+                        const escapedName = item.itemName.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                        searchOr.push({ itemName: new RegExp(`^${escapedName}$`, "i") });
+                    }
+                    if (searchOr.length > 0) {
+                        const invDoc = await InventoryItem.findOne({
+                            userId: userScope,
+                            $or: searchOr
+                        });
+                        if (invDoc) {
+                            invDoc.quantity = Math.max(0, (Number(invDoc.quantity) || 0) - qty);
+                            invDoc.lastUpdated = Date.now();
+                            await invDoc.save();
+                        }
+                    }
+                }
+            } catch (stockErr) {
+                console.warn("Purchase delete stock reversal notice:", stockErr);
+            }
+        }
+
+        invalidateFinanceCache(req.user.id);
 
         res.json({ message: "Purchase invoice deleted" });
     } catch (error) {

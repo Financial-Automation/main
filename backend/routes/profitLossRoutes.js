@@ -290,6 +290,7 @@ router.get("/generate", verifyToken, async (req, res) => {
       totalExpenses: metrics.expense.total,
       
       netProfit: metrics.netProfit,
+      cashNetProfit: (metrics.revenue.bookkeepingIncome ?? 0) - (metrics.expense.total ?? 0),
       profitMargin: metrics.profitMargin,
       profitable: metrics.netProfit > 0,
       aiInsights: insights,

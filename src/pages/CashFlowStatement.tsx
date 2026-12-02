@@ -42,7 +42,7 @@ const CashFlowStatement = () => {
 
   const [formData, setFormData] = useState({
     companyName: DEFAULT_REPORT_COMPANY_NAME,
-    period: "",
+    period: new Date().toLocaleDateString("en-US", { month: "long", year: "numeric" }),
     sales: "",
     serviceIncome: "",
     interestIncome: "",

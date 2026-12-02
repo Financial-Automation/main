@@ -806,6 +806,61 @@ const Inventory = () => {
     const [isPurchaseSaving, setIsPurchaseSaving] = useState(false);
     const [lastSavedPurchaseId, setLastSavedPurchaseId] = useState<string | null>(null);
     const [purchaseSearchTerm, setPurchaseSearchTerm] = useState("");
+    const [profileBuyerDefaults, setProfileBuyerDefaults] = useState({
+        customerType: 'B2C' as 'B2B' | 'B2C',
+        customerName: '',
+        customerPhone: '',
+        customerGstin: '',
+        businessState: BUSINESS_STATE,
+        bankName: '',
+        accountType: 'Current',
+        accountNumber: '',
+        ifscCode: '',
+    });
+
+    const fetchUserProfile = async () => {
+        try {
+            const token = localStorage.getItem("token");
+            if (!token) return;
+
+            const res = await fetch(`${API_BASE_URL}/user`, {
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            if (res.ok) {
+                const data = await res.json();
+                const cleanGstin = (data.sellerGSTIN || "").trim().toUpperCase();
+                const inferredType: 'B2B' | 'B2C' = cleanGstin.length > 0 ? 'B2B' : 'B2C';
+                const defaults = {
+                    customerType: inferredType,
+                    customerName: data.sellerName || "",
+                    customerPhone: data.sellerPhone || "",
+                    customerGstin: cleanGstin,
+                    businessState: data.sellerState || BUSINESS_STATE,
+                    bankName: data.bankName || "",
+                    accountType: data.accountType || "Current",
+                    accountNumber: data.accountNumber || "",
+                    ifscCode: data.ifscCode || "",
+                };
+                setProfileBuyerDefaults(defaults);
+                setPurchaseInvoice(prev => ({
+                    ...prev,
+                    customerName: prev.customerName || defaults.customerName,
+                    customerPhone: prev.customerPhone || defaults.customerPhone,
+                    customerGstin: prev.customerGstin || defaults.customerGstin,
+                    customerType: prev.customerName
+                        ? prev.customerType
+                        : (defaults.customerGstin ? 'B2B' : prev.customerType),
+                    businessState: prev.businessState || defaults.businessState,
+                    bankName: prev.bankName || defaults.bankName,
+                    accountType: prev.accountType || defaults.accountType,
+                    accountNumber: prev.accountNumber || defaults.accountNumber,
+                    ifscCode: prev.ifscCode || defaults.ifscCode,
+                }));
+            }
+        } catch (err) {
+            console.error("Error loading user profile details:", err);
+        }
+    };
 
     interface AccountCustomer {
         _id?: string;
@@ -990,18 +1045,34 @@ const Inventory = () => {
     }, []);
 
     const deletePurchaseInvoice = async (invoiceId: string) => {
+        if (!invoiceId) {
+            toast.error("Invalid purchase invoice ID");
+            return;
+        }
         if (!confirm("Are you sure you want to delete this purchase invoice?")) return;
         try {
             const token = localStorage.getItem("token");
-            const res = await fetch(`${API_BASE_URL}/purchase-invoice/${invoiceId}`, {
+            const res = await fetch(`${API_BASE_URL}/purchase-invoice/${encodeURIComponent(invoiceId)}`, {
                 method: "DELETE",
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
                 toast.success("Purchase invoice deleted successfully!");
+                setPurchaseInvoices(prev => prev.filter(inv => String(inv._id) !== String(invoiceId) && String(inv.billNo) !== String(invoiceId)));
+                if (lastSavedPurchaseId && String(lastSavedPurchaseId) === String(invoiceId)) {
+                    setLastSavedPurchaseId(null);
+                    setIsPaymentRecorded(false);
+                }
                 fetchPurchaseInvoices();
+                fetchItems();
+                window.dispatchEvent(new Event("storage"));
             } else {
-                const data = await res.json();
+                const data = await res.json().catch(() => ({}));
+                if (res.status === 404) {
+                    setPurchaseInvoices(prev => prev.filter(inv => String(inv._id) !== String(invoiceId) && String(inv.billNo) !== String(invoiceId)));
+                    fetchPurchaseInvoices();
+                    window.dispatchEvent(new Event("storage"));
+                }
                 toast.error(data.message || "Failed to delete purchase invoice");
             }
         } catch (error) {
@@ -1308,10 +1379,10 @@ const Inventory = () => {
     const resetPurchaseForm = () => {
         setPurchaseInvoice({
             type: 'purchase',
-            customerType: 'B2C',
-            customerName: '',
-            customerPhone: '',
-            customerGstin: '',
+            customerType: profileBuyerDefaults.customerType,
+            customerName: profileBuyerDefaults.customerName,
+            customerPhone: profileBuyerDefaults.customerPhone,
+            customerGstin: profileBuyerDefaults.customerGstin,
             supplierName: '',
             phone: '',
             gstin: '',
@@ -1321,7 +1392,7 @@ const Inventory = () => {
             invoiceSize: 'A4',
             invoiceFormat: 'Supermarket',
             stateOfSupply: '',
-            businessState: BUSINESS_STATE,
+            businessState: profileBuyerDefaults.businessState || BUSINESS_STATE,
             items: [],
             subtotal: 0,
             totalSgst: 0,
@@ -1331,6 +1402,10 @@ const Inventory = () => {
             total: 0,
             paid: 0,
             balance: 0,
+            bankName: profileBuyerDefaults.bankName,
+            accountType: profileBuyerDefaults.accountType,
+            accountNumber: profileBuyerDefaults.accountNumber,
+            ifscCode: profileBuyerDefaults.ifscCode,
         });
         setLastSavedPurchaseId(null);
         setIsPaymentRecorded(false);
@@ -1347,10 +1422,10 @@ const Inventory = () => {
     const continuePurchaseDraft = (inv: any) => {
         setPurchaseInvoice({
             type: inv.type || 'purchase',
-            customerType: inv.customerType || 'B2C',
-            customerName: inv.customerName || '',
-            customerPhone: inv.customerPhone || '',
-            customerGstin: inv.customerGstin || '',
+            customerType: inv.customerType || (inv.customerGstin ? 'B2B' : profileBuyerDefaults.customerType),
+            customerName: inv.customerName || profileBuyerDefaults.customerName,
+            customerPhone: inv.customerPhone || profileBuyerDefaults.customerPhone,
+            customerGstin: inv.customerGstin || (inv.customerName ? '' : profileBuyerDefaults.customerGstin),
             supplierName: inv.supplierName || '',
             phone: inv.phone || '',
             gstin: inv.gstin || '',
@@ -1572,12 +1647,15 @@ const Inventory = () => {
         const esc = (s: any) => `"${String(s || '').replace(/"/g, '""')}"`;
         const headers = ["Date", "Item Name", "Quantity Sold", "Total Amount (INR)", "Payment Method"];
         let csvContent = headers.join(",") + "\n";
-        sales.forEach(sale => {
+        sales.forEach((sale: any) => {
+            const rawDate = sale.saleDate || sale.date;
+            const qty = sale.quantitySold ?? sale.quantity ?? 1;
+            const total = Number(sale.grandTotal ?? sale.totalAmount ?? sale.amount ?? 0);
             const row = [
-                esc(sale.date ? new Date(sale.date).toLocaleDateString() : ''),
+                esc(rawDate ? new Date(rawDate).toLocaleDateString() : ''),
                 esc(sale.itemName || sale.productName || 'Item'),
-                sale.quantity || 1,
-                (sale.totalAmount || sale.amount || 0).toFixed(2),
+                qty,
+                total.toFixed(2),
                 esc(sale.paymentMethod || 'Cash')
             ];
             csvContent += row.join(",") + "\n";
@@ -1750,6 +1828,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
         fetchCustomCategories();
         fetchUserTemplates();
         fetchAccountCustomers();
+        fetchUserProfile();
         if (activeTab === "items") {
             if (activeSubTab === "instock") {
                 fetchItems();
@@ -2033,6 +2112,10 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
             if (res.ok) {
                 setItems(prev => prev.filter(item => item._id !== itemToDelete));
                 toast.success("Item deleted");
+                fetchPurchaseInvoices();
+                fetchSales();
+                fetchItems();
+                window.dispatchEvent(new Event("storage"));
             } else {
                 toast.error("Failed to delete item");
             }
@@ -2115,9 +2198,10 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
         item.quantity > 0
     );
 
-    const filteredSales = sales.filter(sale =>
-        sale.itemName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        sale.sku.toLowerCase().includes(searchTerm.toLowerCase())
+    const filteredSales = sales.filter((sale: any) =>
+        (sale.itemName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (sale.sku || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (sale.invoiceNumber || '').toLowerCase().includes(searchTerm.toLowerCase())
     );
 
     const handleBackToDashboard = () => {
@@ -2210,7 +2294,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                         </CardTitle>
                                         <CardDescription className="text-violet-300/70">
                                             {activeSubTab === "instock"
-                                                ? `${items.length} items in stock`
+                                                ? `${items.filter(item => item.quantity > 0).length} items in stock`
                                                 : `${sales.length} sales transactions record`}
                                         </CardDescription>
                                     </div>
@@ -2290,6 +2374,11 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                         <div className="flex items-center gap-2">
                                                             <h3 className="text-lg font-semibold text-violet-100">{sale.itemName}</h3>
                                                             <Badge className="bg-emerald-500/20 text-emerald-300 border-none">Sold</Badge>
+                                                            {(sale as any).invoiceNumber && (
+                                                                <Badge variant="outline" className="border-indigo-400/30 text-indigo-600 text-xs">
+                                                                    {(sale as any).invoiceNumber}
+                                                                </Badge>
+                                                            )}
                                                         </div>
                                                         <p className="text-violet-300/60 text-sm">SKU: {sale.sku} • {new Date(sale.saleDate).toLocaleDateString()}</p>
                                                         {sale.stateOfSupply && (
@@ -3520,7 +3609,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                     {inv.customerName ? ` | Customer: ${inv.customerName}` : ''}
                                                                 </p>
                                                                 <p className="text-xs text-amber-400/60 mt-1">
-                                                                    {inv.items?.length || 0} items included
+                                                                    {inv.items?.length || 0} {inv.items?.length === 1 ? 'item' : 'items'} included{Array.isArray(inv.items) && inv.items.length > 0 ? `: ${inv.items.map((it: any) => it.itemName).filter(Boolean).join(', ')}` : ''}
                                                                 </p>
                                                             </div>
 
@@ -3602,7 +3691,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                     <Button
                                                                         size="sm"
                                                                         variant="outline"
-                                                                        onClick={() => deletePurchaseInvoice(inv._id)}
+                                                                        onClick={() => deletePurchaseInvoice(inv._id || inv.billNo)}
                                                                         className="bg-rose-500/10 border-rose-500/30 text-rose-300 hover:bg-rose-500/20 hover:text-rose-100 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
                                                                     >
                                                                         <Trash2 className="h-3.5 w-3.5 mr-1.5" />
