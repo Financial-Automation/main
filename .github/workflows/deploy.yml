@@ -317,19 +317,14 @@ jobs:
           if [ -z "${GEMINI_API_KEY:-}" ]; then
             unset GEMINI_API_KEY || true
           fi
-          if [ -f "$APP_DIR/backend/.env" ]; then
-            set -a
-            # Load backend/.env while keeping non-empty CI overrides (e.g. GitHub Secret GEMINI_API_KEY)
-            CI_GEMINI_KEY="${GEMINI_API_KEY:-}"
-            . "$APP_DIR/backend/.env"
-            if [ -n "$CI_GEMINI_KEY" ]; then
-              export GEMINI_API_KEY="$CI_GEMINI_KEY"
-            fi
-            set +a
+          RESOLVED_GEMINI_KEY="${GEMINI_API_KEY:-}"
+          if [ -z "$RESOLVED_GEMINI_KEY" ] && [ -f "$APP_DIR/backend/.env" ]; then
+            RESOLVED_GEMINI_KEY="$(node -e "const fs=require('fs'),dotenv=require('dotenv'); const p=dotenv.parse(fs.readFileSync(process.argv[1],'utf8')); process.stdout.write((p.GEMINI_API_KEY||'').trim());" "$APP_DIR/backend/.env" 2>/dev/null || true)"
           fi
-          if [ -z "${GEMINI_API_KEY:-}" ]; then
+          if [ -z "$RESOLVED_GEMINI_KEY" ]; then
             echo "WARNING: GEMINI_API_KEY is empty in both GitHub Secrets and $APP_DIR/backend/.env"
           else
+            export GEMINI_API_KEY="$RESOLVED_GEMINI_KEY"
             echo "Verified GEMINI_API_KEY is configured for PM2 (length=${#GEMINI_API_KEY})"
           fi
           if ! pm2 startOrRestart ecosystem.config.cjs --env production --update-env; then
