@@ -1071,6 +1071,10 @@ test("A1b. /api/ai/config-status returns safe diagnostics with default and ?veri
     assert.equal(bodyDefault.configured, true);
     assert.equal(typeof bodyDefault.environment, "string");
     assert.equal(bodyDefault.apiReachable, false);
+    assert.equal(bodyDefault.backend?.reachable, true);
+    assert.equal(bodyDefault.backend?.status, "healthy");
+    assert.equal(bodyDefault.gemini?.configured, true);
+    assert.equal(bodyDefault.gemini?.generationTest, "not_tested");
     assert.equal(JSON.stringify(bodyDefault).includes("AIzaSyConfigStatusTestSecretValue123456"), false);
 
     const resVerify = await fetch(`http://127.0.0.1:${port}/api/ai/config-status?verify=true`, {
@@ -1083,6 +1087,11 @@ test("A1b. /api/ai/config-status returns safe diagnostics with default and ?veri
     assert.equal(bodyVerify.keyConfigured, true);
     assert.equal(bodyVerify.connected, true);
     assert.equal(bodyVerify.apiReachable, true);
+    assert.equal(bodyVerify.backend?.reachable, true);
+    assert.equal(bodyVerify.backend?.status, "healthy");
+    assert.equal(bodyVerify.gemini?.configured, true);
+    assert.equal(bodyVerify.gemini?.authenticated, true);
+    assert.equal(bodyVerify.gemini?.generationTest, "passed");
     assert.equal(typeof bodyVerify.environment, "string");
     assert.equal(JSON.stringify(bodyVerify).includes("AIzaSyConfigStatusTestSecretValue123456"), false);
   } finally {

@@ -56,12 +56,17 @@ export const API_ENDPOINTS = {
   CIVIL_GET_HISTORY: `${API_BASE_URL}/civil-engineering/history`,
 } as const;
 
+export interface ApiRequestOptions extends RequestInit {
+  timeoutMs?: number;
+}
+
 // Helper function for making API requests
 export const apiRequest = async (
   endpoint: string,
-  options: RequestInit = {}
+  options: ApiRequestOptions = {}
 ): Promise<Response> => {
-  const isFormDataBody = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const { timeoutMs = 25000, ...fetchOptions } = options;
+  const isFormDataBody = typeof FormData !== 'undefined' && fetchOptions.body instanceof FormData;
   const defaultHeaders: Record<string, string> = isFormDataBody
     ? {}
     : { 'Content-Type': 'application/json' };
@@ -72,11 +77,11 @@ export const apiRequest = async (
     defaultHeaders['Authorization'] = `Bearer ${token}`;
   }
 
-  const config: RequestInit = {
-    ...options,
+  const baseConfig: RequestInit = {
+    ...fetchOptions,
     headers: {
       ...defaultHeaders,
-      ...options.headers,
+      ...fetchOptions.headers,
     },
   };
 
@@ -90,10 +95,18 @@ export const apiRequest = async (
 
   let lastError: unknown;
   let lastResponse: Response | null = null;
+  let timedOut = false;
 
   for (const requestEndpoint of endpoints) {
+    const useInternalTimeout = !fetchOptions.signal && timeoutMs > 0;
+    const controller = useInternalTimeout ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
     try {
-      const response = await fetch(requestEndpoint, config);
+      const response = await fetch(requestEndpoint, {
+        ...baseConfig,
+        signal: fetchOptions.signal || controller?.signal,
+      });
 
       // macOS AirPlay occupies port 5000 and returns 403 or non-API responses.
       // If we got a 403 from port 5000, skip it to try port 5001.
@@ -107,6 +120,7 @@ export const apiRequest = async (
       if (contentType.includes("text/html")) {
         const text = await response.clone().text();
         if (text.trim().startsWith("<") || text.includes("<html>")) {
+          const htmlCode = response.status === 504 ? "GATEWAY_TIMEOUT" : "BACKEND_UNREACHABLE";
           const htmlMsg = response.status === 502
             ? "Production backend server is currently unreachable (502 Bad Gateway). Please verify the backend process is active."
             : response.status === 504
@@ -115,6 +129,8 @@ export const apiRequest = async (
 
           const jsonErrorBody = JSON.stringify({
             success: false,
+            code: htmlCode,
+            networkError: response.status === 502 || response.status === 504,
             message: htmlMsg
           });
 
@@ -129,6 +145,11 @@ export const apiRequest = async (
       return response;
     } catch (error) {
       lastError = error;
+      if (error instanceof DOMException && error.name === "AbortError") {
+        timedOut = true;
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -137,6 +158,8 @@ export const apiRequest = async (
     if (contentType.includes("text/html")) {
       const jsonErrorBody = JSON.stringify({
         success: false,
+        code: "BACKEND_UNREACHABLE",
+        networkError: true,
         message: `API server returned an HTML error (${lastResponse.status}).`
       });
       return new Response(jsonErrorBody, {
@@ -148,8 +171,23 @@ export const apiRequest = async (
   }
 
   console.error("API request failed:", lastError);
+  if (timedOut) {
+    const timeoutJson = JSON.stringify({
+      success: false,
+      code: "NETWORK_TIMEOUT",
+      networkError: true,
+      message: "Request timed out while waiting for the backend API server. Please retry."
+    });
+    return new Response(timeoutJson, {
+      status: 408,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  }
+
   const fallbackJson = JSON.stringify({
     success: false,
+    code: "NETWORK_ERROR",
+    networkError: true,
     message: "API server is not reachable. Please check backend connection."
   });
   return new Response(fallbackJson, {

@@ -2325,7 +2325,13 @@ const Dashboard = () => {
                   ) : (
                     <>
                       <span className="w-2 h-2 rounded-full bg-[#ff5252] shadow-[0_0_8px_rgba(255,82,82,0.9)]"></span>
-                      Disconnected ({aiHealth.httpStatus || "Offline"})
+                      {aiHealth.backendReachable === false
+                        ? "Backend Unreachable"
+                        : aiHealth.httpStatus === 401 && (aiHealth.code === "GEMINI_API_KEY_MISSING" || aiHealth.code === "GEMINI_AUTH_ERROR")
+                        ? "Gemini Auth Error (401)"
+                        : aiHealth.httpStatus === 401
+                        ? "Session Expired (401)"
+                        : `AI Error (${aiHealth.httpStatus || "Offline"})`}
                     </>
                   )}
                 </p>

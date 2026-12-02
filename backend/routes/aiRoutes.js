@@ -6,6 +6,7 @@ import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
 import dns from "dns";
+import mongoose from "mongoose";
 import { createRequire } from "module";
 
 import { uploadInvoiceFile } from "../utils/invoiceStorage.js";
@@ -783,6 +784,11 @@ router.get("/health", verifyToken, async (req, res) => {
 router.get("/config-status", verifyToken, async (req, res) => {
   const cfg = validateGeminiConfig();
   const environment = process.env.NODE_ENV || "production";
+  const dbHealthy = mongoose.connection.readyState === 1;
+  const backendDiag = {
+    reachable: true,
+    status: dbHealthy ? "healthy" : "degraded",
+  };
 
   if (String(req.query.verify || "").toLowerCase() === "true") {
     const health = await checkGeminiHealth({
@@ -800,6 +806,13 @@ router.get("/config-status", verifyToken, async (req, res) => {
       environment,
       apiReachable: Boolean(health.apiReachable),
       warnings: cfg.warnings,
+      backend: backendDiag,
+      gemini: {
+        configured: cfg.configured,
+        authenticated: Boolean(health.connected && health.authenticationValid),
+        model: health.model || cfg.configuredModel,
+        generationTest: health.connected ? "passed" : "failed",
+      },
     });
   }
 
@@ -815,6 +828,13 @@ router.get("/config-status", verifyToken, async (req, res) => {
     environment,
     apiReachable: false,
     warnings: cfg.warnings,
+    backend: backendDiag,
+    gemini: {
+      configured: cfg.configured,
+      authenticated: null,
+      model: cfg.configuredModel,
+      generationTest: "not_tested",
+    },
   });
 });
 
