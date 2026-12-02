@@ -351,11 +351,11 @@ export const normalizeInvoiceData = (raw: any): NormalizedInvoiceData => {
     transactionType: raw.customerType || raw.transactionType || 'B2C',
     currency: raw.currency || 'INR',
 
-    sellerName: raw.supplierName || raw.sellerName || raw.businessName || 'SHREE ANDAL AI SOFTWARE SOLUTIONS (OPC) PRIVATE LIMITED',
-    sellerAddress: raw.sellerAddress || raw.businessAddress || '3/124 Main Road, Andal Nagar, Trichy, Tamil Nadu - 620001',
-    sellerPhone: raw.phone || raw.sellerPhone || raw.businessPhone || '+91 94432 10101',
-    sellerEmail: raw.sellerEmail || raw.businessEmail || 'billing@finsmart.com',
-    sellerGSTIN: raw.gstin || raw.sellerGSTIN || raw.businessGSTIN || '33ANDAL8271A1Z5',
+    sellerName: raw.supplierName || raw.sellerName || raw.businessName || '',
+    sellerAddress: raw.sellerAddress || raw.businessAddress || '',
+    sellerPhone: raw.phone || raw.sellerPhone || raw.businessPhone || '',
+    sellerEmail: raw.sellerEmail || raw.businessEmail || '',
+    sellerGSTIN: raw.gstin || raw.sellerGSTIN || raw.businessGSTIN || '',
 
     customerName: raw.customerName || raw.partyName || 'Valued Customer',
     customerAddress: raw.customerAddress || undefined,
