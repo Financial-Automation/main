@@ -1045,3 +1045,52 @@ test("D28. Answer Validation Layer REJECTS currency mismatch and missing DB data
   assert.equal(dbFailCheck.valid, false);
   assert.equal(dbFailCheck.code, "FINANCIAL_DATA_NOT_RETRIEVED");
 });
+
+test("A1b. /api/ai/config-status returns safe diagnostics with default and ?verify=true", async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = "AIzaSyConfigStatusTestSecretValue123456";
+  try {
+    setGeminiClientOverride({
+      interactions: {
+        create: async () => ({
+          status: "completed",
+          output_text: "OK",
+          steps: [{ type: "model_output", content: [{ type: "text", text: "OK" }] }],
+        }),
+      },
+    });
+
+    const resDefault = await fetch(`http://127.0.0.1:${port}/api/ai/config-status`, {
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.equal(resDefault.status, 200);
+    const bodyDefault = await resDefault.json();
+    assert.equal(bodyDefault.success, true);
+    assert.equal(bodyDefault.provider, "Gemini");
+    assert.equal(bodyDefault.keyConfigured, true);
+    assert.equal(bodyDefault.configured, true);
+    assert.equal(typeof bodyDefault.environment, "string");
+    assert.equal(bodyDefault.apiReachable, false);
+    assert.equal(JSON.stringify(bodyDefault).includes("AIzaSyConfigStatusTestSecretValue123456"), false);
+
+    const resVerify = await fetch(`http://127.0.0.1:${port}/api/ai/config-status?verify=true`, {
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.equal(resVerify.status, 200);
+    const bodyVerify = await resVerify.json();
+    assert.equal(bodyVerify.success, true);
+    assert.equal(bodyVerify.provider, "Gemini");
+    assert.equal(bodyVerify.keyConfigured, true);
+    assert.equal(bodyVerify.connected, true);
+    assert.equal(bodyVerify.apiReachable, true);
+    assert.equal(typeof bodyVerify.environment, "string");
+    assert.equal(JSON.stringify(bodyVerify).includes("AIzaSyConfigStatusTestSecretValue123456"), false);
+  } finally {
+    setGeminiClientOverride(null);
+    if (prevKey === undefined) {
+      delete process.env.GEMINI_API_KEY;
+    } else {
+      process.env.GEMINI_API_KEY = prevKey;
+    }
+  }
+});

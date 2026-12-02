@@ -782,6 +782,7 @@ router.get("/health", verifyToken, async (req, res) => {
 // GET /api/ai/config-status - Safe configuration inspection (supports ?verify=true)
 router.get("/config-status", verifyToken, async (req, res) => {
   const cfg = validateGeminiConfig();
+  const environment = process.env.NODE_ENV || "production";
 
   if (String(req.query.verify || "").toLowerCase() === "true") {
     const health = await checkGeminiHealth({
@@ -790,22 +791,29 @@ router.get("/config-status", verifyToken, async (req, res) => {
       includeModelDiscovery: !testClientOverride,
     });
     return res.status(health.connected ? 200 : health.httpStatus || 503).json({
+      ...health,
       success: health.connected,
+      provider: cfg.configured ? "Gemini" : "none",
+      keyConfigured: cfg.configured,
       configured: cfg.configured,
       keyPreview: cfg.keyPreview,
+      environment,
+      apiReachable: Boolean(health.apiReachable),
       warnings: cfg.warnings,
-      ...health,
     });
   }
 
   return res.json({
     success: true,
+    provider: cfg.configured ? "Gemini" : "none",
+    keyConfigured: cfg.configured,
     configured: cfg.configured,
     keyPreview: cfg.keyPreview,
-    provider: cfg.configured ? "gemini" : "none",
     model: cfg.configuredModel,
     models: cfg.fallbackModels,
     apiVersion: cfg.apiVersion,
+    environment,
+    apiReachable: false,
     warnings: cfg.warnings,
   });
 });
