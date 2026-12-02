@@ -10,24 +10,12 @@ import {
   CheckCircle,
   Table,
 } from "lucide-react";
-import { API_ENDPOINTS, API_BASE_URL, apiRequest } from "@/lib/api";
+import { API_ENDPOINTS, API_BASE_URL } from "@/lib/api";
 
 interface DocScannerProps {
   onTextExtracted?: (text: string) => void;
   onImageProcessed?: (imageData: string) => void;
 }
-
-const ALLOWED_MIME_TYPES = new Set([
-  "application/pdf",
-  "image/jpeg",
-  "image/jpg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-  "image/heic",
-  "image/heif",
-]);
-const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
 
 const DocScanner: React.FC<DocScannerProps> = ({ onTextExtracted, onImageProcessed }) => {
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
@@ -36,7 +24,6 @@ const DocScanner: React.FC<DocScannerProps> = ({ onTextExtracted, onImageProcess
   const [aiError, setAIError] = useState<string | null>(null);
   const [uploadedPdf, setUploadedPdf] = useState<string | null>(null);
   const [pdfFileName, setPdfFileName] = useState<string | null>(null);
-  const [uploadedMimeType, setUploadedMimeType] = useState<string>("image/jpeg");
   const [csvContent, setCsvContent] = useState<string | null>(null);
   const [isSharingCSV, setIsSharingCSV] = useState(false);
 
@@ -50,38 +37,9 @@ const DocScanner: React.FC<DocScannerProps> = ({ onTextExtracted, onImageProcess
     setCsvContent(null);
     setAIError(null);
 
-    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-    const inferredMime = file.type
-      ? file.type.toLowerCase()
-      : isPdf
-        ? 'application/pdf'
-        : file.name.toLowerCase().endsWith('.png')
-          ? 'image/png'
-          : file.name.toLowerCase().endsWith('.webp')
-            ? 'image/webp'
-            : 'image/jpeg';
-
-    if (!ALLOWED_MIME_TYPES.has(inferredMime)) {
-      setAIError(`Unsupported file type (${inferredMime}). Please upload a PDF, JPG, PNG, or WEBP invoice.`);
-      if (event.target) event.target.value = '';
-      return;
-    }
-
-    if (file.size === 0) {
-      setAIError("The selected file is empty. Please choose a valid invoice document.");
-      if (event.target) event.target.value = '';
-      return;
-    }
-
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      setAIError("File exceeds the 15 MB limit. Please upload a smaller or compressed document.");
-      if (event.target) event.target.value = '';
-      return;
-    }
-
-    setUploadedMimeType(inferredMime);
-
     const reader = new FileReader();
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+
     reader.onload = (e) => {
       const fileData = e.target?.result as string;
       if (isPdf) {
@@ -101,34 +59,9 @@ const DocScanner: React.FC<DocScannerProps> = ({ onTextExtracted, onImageProcess
     if (event.target) event.target.value = '';
   };
 
-  const mapOcrErrorMessage = (status: number, serverMessage?: string): string => {
-    if (status === 401) {
-      return "Your session is missing or expired (401). Please sign in again to run AI Invoice OCR.";
-    }
-    if (status === 403) {
-      return serverMessage || "You do not have permission to access AI Invoice OCR (403).";
-    }
-    if (status === 413) {
-      return serverMessage || "The uploaded document is too large (413). Maximum size is 15 MB.";
-    }
-    if (status === 429) {
-      return serverMessage || "OCR rate limit or quota reached (429). Please wait a moment and try again.";
-    }
-    if (status === 502 || status === 503) {
-      return serverMessage || `OCR service is temporarily unavailable (${status}). Please try again shortly.`;
-    }
-    return serverMessage || `Failed to analyze invoice (${status || "Error"}).`;
-  };
-
   // Analyze with Gemini AI
   const analyzeWithAI = async () => {
     if (!uploadedPdf && !processedImage && !capturedImage) return;
-
-    const token = localStorage.getItem("token");
-    if (!token) {
-      setAIError("Login required: Please sign in before using AI Invoice OCR.");
-      return;
-    }
 
     setIsProcessingAI(true);
     setAIError(null);
@@ -144,19 +77,19 @@ const DocScanner: React.FC<DocScannerProps> = ({ onTextExtracted, onImageProcess
         const imageToAnalyze = processedImage || capturedImage;
         if (!imageToAnalyze) throw new Error("No image available for analysis");
         dataToAnalyze = imageToAnalyze;
-        const dataUrlMatch = dataToAnalyze.match(/^data:([^;]+);base64,/i);
-        mimeType = (dataUrlMatch?.[1] || uploadedMimeType || 'image/jpeg').toLowerCase();
+        mimeType = 'image/jpeg';
       }
 
-      const response = await apiRequest(API_ENDPOINTS.AI_INVOICE_OCR, {
+      const response = await fetch(API_ENDPOINTS.AI_INVOICE_OCR, {
         method: 'POST',
-        body: JSON.stringify({ image: dataToAnalyze, mimeType }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: dataToAnalyze, mimeType })
       });
 
-      const result = await response.json().catch(() => ({}));
+      const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(mapOcrErrorMessage(response.status, result?.message));
+        throw new Error(result.message || 'Failed to analyze invoice');
       }
 
       if (!result.success) {
@@ -170,9 +103,9 @@ const DocScanner: React.FC<DocScannerProps> = ({ onTextExtracted, onImageProcess
 
       setCsvContent(csv);
       onTextExtracted?.(csv);
-    } catch (error: unknown) {
+    } catch (error: any) {
       console.error("AI Analysis Error:", error);
-      setAIError(error instanceof Error ? error.message : "Failed to analyze invoice with AI");
+      setAIError(error.message || "Failed to analyze invoice with AI");
     } finally {
       setIsProcessingAI(false);
     }
@@ -236,8 +169,8 @@ const DocScanner: React.FC<DocScannerProps> = ({ onTextExtracted, onImageProcess
       try {
         await navigator.share({ files: [file], title: 'Invoice CSV' });
         return;
-      } catch (err: unknown) {
-        if (err instanceof Error && err.name === 'AbortError') return;
+      } catch (err: any) {
+        if (err.name === 'AbortError') return;
       }
     }
 
@@ -245,8 +178,13 @@ const DocScanner: React.FC<DocScannerProps> = ({ onTextExtracted, onImageProcess
     setIsSharingCSV(true);
     try {
       const csvBase64 = btoa(unescape(encodeURIComponent(csvContent)));
-      const res = await apiRequest(`${API_BASE_URL}/scanned-docs/save`, {
+      const token = localStorage.getItem("token");
+      const res = await fetch(`${API_BASE_URL}/scanned-docs/save`, {
         method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
         body: JSON.stringify({ fileData: csvBase64, fileName, mimeType: 'text/csv' }),
       });
 

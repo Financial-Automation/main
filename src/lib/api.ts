@@ -66,10 +66,9 @@ export const apiRequest = async (
   options: ApiRequestOptions = {}
 ): Promise<Response> => {
   const { timeoutMs = 25000, ...fetchOptions } = options;
-  const isFormDataBody = typeof FormData !== 'undefined' && fetchOptions.body instanceof FormData;
-  const defaultHeaders: Record<string, string> = isFormDataBody
-    ? {}
-    : { 'Content-Type': 'application/json' };
+  const defaultHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
 
   // Add authorization header if token exists
   const token = localStorage.getItem('token');

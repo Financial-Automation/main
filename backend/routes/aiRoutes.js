@@ -257,49 +257,7 @@ const cleanCSVResponse = (text) => {
   return cleaned.replace(/^`+|`+$/g, "").trim();
 };
 
-const ALLOWED_OCR_MIME_TYPES = new Set([
-  "image/jpeg",
-  "image/jpg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-  "image/heic",
-  "image/heif",
-  "application/pdf",
-]);
-const MAX_OCR_FILE_BYTES = 15 * 1024 * 1024; // 15 MB binary (~20 MB base64)
-
-const validateOcrPayload = (image, mimeType) => {
-  if (!image || typeof image !== "string") {
-    return { ok: false, status: 400, code: "INVALID_DOCUMENT", message: "Document image or PDF data is required." };
-  }
-  const normalizedMime = String(mimeType || "image/jpeg").trim().toLowerCase();
-  if (!ALLOWED_OCR_MIME_TYPES.has(normalizedMime)) {
-    return {
-      ok: false,
-      status: 400,
-      code: "UNSUPPORTED_FILE_TYPE",
-      message: `Unsupported file type '${normalizedMime}'. Please upload a PDF, JPG, PNG, or WEBP document.`,
-    };
-  }
-  const base64Data = image.includes("base64,") ? image.split("base64,")[1] : image;
-  const cleanedB64 = String(base64Data || "").replace(/\s+/g, "");
-  if (!cleanedB64 || cleanedB64.length < 16) {
-    return { ok: false, status: 400, code: "INVALID_DOCUMENT", message: "Uploaded document appears empty or corrupted." };
-  }
-  const estimatedBytes = Math.floor((cleanedB64.length * 3) / 4);
-  if (estimatedBytes > MAX_OCR_FILE_BYTES) {
-    return {
-      ok: false,
-      status: 413,
-      code: "FILE_TOO_LARGE",
-      message: "Uploaded file exceeds the 15 MB limit. Please upload a smaller or compressed document.",
-    };
-  }
-  return { ok: true, base64Data: cleanedB64, mimeType: normalizedMime, estimatedBytes };
-};
-
-const processWithGemini = async (base64Data, mimeType, promptText = INVOICE_EXTRACTION_PROMPT, requestId = null) => {
+const processWithGemini = async (base64Data, mimeType, promptText = INVOICE_EXTRACTION_PROMPT) => {
   const isImage = String(mimeType || "").startsWith("image/");
   const mediaStep = isImage
     ? { type: "image", data: base64Data, mime_type: mimeType }
@@ -310,12 +268,10 @@ const processWithGemini = async (base64Data, mimeType, promptText = INVOICE_EXTR
       { type: "text", text: promptText },
       mediaStep,
     ],
-    apiVersion: "v1beta",
     timeoutMs: 25000,
     maxRetries: 1,
     allowFunctionCalls: false,
     client: testClientOverride || undefined,
-    ...(requestId ? { requestId } : {}),
   });
   return res.text;
 };
@@ -435,116 +391,56 @@ const processLocalPDF = async (base64Data) => {
 
 // POST /api/ai/invoice-ocr
 router.post("/invoice-ocr", verifyToken, async (req, res) => {
-  const requestId = crypto.randomUUID();
-  const userId = getAuthUserId(req);
   try {
-    const { image, mimeType = "image/jpeg" } = req.body || {};
-    const validated = validateOcrPayload(image, mimeType);
-    if (!validated.ok) {
-      return res.status(validated.status).json({
-        success: false,
-        code: validated.code,
-        message: validated.message,
-        requestId,
-      });
+    const { image, mimeType = "image/jpeg" } = req.body;
+    if (!image) {
+      return res.status(400).json({ success: false, message: "Image data is required" });
     }
 
-    const { base64Data, mimeType: cleanMimeType } = validated;
-    const hasGemini = Boolean(resolveGeminiApiKey() || testClientOverride);
+    const hasGemini = Boolean(resolveGeminiApiKey());
     const hasOpenRouter = Boolean(process.env.OPENROUTER_API_KEY?.trim());
+    const base64Data = image.includes("base64,") ? image.split("base64,")[1] : image;
 
     let text = null;
     let provider = null;
-    let lastProviderError = null;
 
     if (hasGemini) {
       try {
-        text = await processWithGemini(base64Data, cleanMimeType, INVOICE_EXTRACTION_PROMPT, requestId);
+        text = await processWithGemini(base64Data, mimeType, INVOICE_EXTRACTION_PROMPT);
         provider = "gemini";
       } catch (geminiError) {
-        lastProviderError = geminiError;
-        console.warn(
-          JSON.stringify({
-            event: "ocr_provider_error",
-            endpoint: "/api/ai/invoice-ocr",
-            provider: "gemini",
-            status: geminiError?.status || 500,
-            code: geminiError?.code || "GEMINI_ERROR",
-            requestId,
-            userId,
-            timestamp: new Date().toISOString(),
-          })
-        );
+        console.warn("[invoice-ocr] Gemini failed:", geminiError.message);
       }
     }
 
     if (!text && hasOpenRouter) {
       try {
-        text = await callOpenRouter(INVOICE_EXTRACTION_PROMPT, base64Data, cleanMimeType);
+        text = await callOpenRouter(INVOICE_EXTRACTION_PROMPT, base64Data, mimeType);
         provider = "openrouter";
       } catch (orErr) {
-        lastProviderError = lastProviderError || orErr;
-        console.warn(
-          JSON.stringify({
-            event: "ocr_provider_error",
-            endpoint: "/api/ai/invoice-ocr",
-            provider: "openrouter",
-            status: orErr?.status || 502,
-            requestId,
-            userId,
-            timestamp: new Date().toISOString(),
-          })
-        );
+        console.warn("[invoice-ocr] OpenRouter failed:", orErr.message);
       }
     }
 
     if (!text) {
-      try {
-        if (cleanMimeType === "application/pdf" || cleanMimeType.includes("pdf")) {
-          text = await processLocalPDF(base64Data);
-          provider = "local-pdf-parse";
-        } else {
-          text = await processWithLocalOCR(base64Data);
-          provider = "local-tesseract";
-        }
-      } catch (localErr) {
-        lastProviderError = lastProviderError || localErr;
+      if (mimeType === "application/pdf" || mimeType.includes("pdf")) {
+        text = await processLocalPDF(base64Data);
+        provider = "local-pdf-parse";
+      } else {
+        text = await processWithLocalOCR(base64Data);
+        provider = "local-tesseract";
       }
     }
 
-    if (!text || !String(text).trim()) {
-      const failStatus =
-        lastProviderError?.status === 429
-          ? 429
-          : lastProviderError?.status === 502 || lastProviderError?.status === 503
-            ? lastProviderError.status
-            : 502;
-      return res.status(failStatus).json({
-        success: false,
-        code: lastProviderError?.code || "OCR_EXTRACTION_FAILED",
-        message: "Unable to extract text from this document. Please ensure the file is clear and try again.",
-        requestId,
-      });
+    if (!text) {
+      return res.status(500).json({ success: false, message: "All AI providers failed to process the invoice" });
     }
 
     const csvText = cleanCSVResponse(text);
     let storageInfo = null;
     try {
-      storageInfo = await uploadInvoiceFile(image, cleanMimeType, `invoice_${userId || "tenant"}`);
+      storageInfo = await uploadInvoiceFile(image, mimeType, "invoice");
     } catch {}
-
-    console.info(
-      JSON.stringify({
-        event: "ocr_completed",
-        endpoint: "/api/ai/invoice-ocr",
-        provider,
-        mimeType: cleanMimeType,
-        status: 200,
-        requestId,
-        userId,
-        timestamp: new Date().toISOString(),
-      })
-    );
 
     return res.json({
       success: true,
@@ -552,132 +448,65 @@ router.post("/invoice-ocr", verifyToken, async (req, res) => {
       message: `Invoice CSV extracted successfully via ${provider}`,
       provider,
       storage: storageInfo,
-      requestId,
     });
   } catch (error) {
-    console.error(
-      JSON.stringify({
-        event: "ocr_failed",
-        endpoint: "/api/ai/invoice-ocr",
-        status: error.status || 500,
-        code: error.code || "OCR_INTERNAL_ERROR",
-        requestId,
-        userId,
-        timestamp: new Date().toISOString(),
-      })
-    );
+    console.error("[invoice-ocr] Error:", error.message);
     return res.status(error.status || 500).json({
       success: false,
-      code: error.code || "OCR_INTERNAL_ERROR",
       message: "Failed to process invoice with AI",
-      requestId,
+      error: error.message,
     });
   }
 });
 
 // POST /api/ai/extract-text
 router.post("/extract-text", verifyToken, async (req, res) => {
-  const requestId = crypto.randomUUID();
-  const userId = getAuthUserId(req);
   try {
-    const { image, mimeType = "image/jpeg" } = req.body || {};
-    const validated = validateOcrPayload(image, mimeType);
-    if (!validated.ok) {
-      return res.status(validated.status).json({
-        success: false,
-        code: validated.code,
-        message: validated.message,
-        requestId,
-      });
+    const { image, mimeType = "image/jpeg" } = req.body;
+    if (!image) {
+      return res.status(400).json({ success: false, message: "Image data is required" });
     }
-
-    const { base64Data: base64Image, mimeType: cleanMimeType } = validated;
+    const base64Image = image.includes("base64,") ? image.split("base64,")[1] : image;
     const extractPrompt = "Extract all text from this image. Return only the text content, preserving the layout as much as possible.";
     let text = null;
-    let provider = null;
-    let lastProviderError = null;
 
-    if (resolveGeminiApiKey() || testClientOverride) {
+    if (resolveGeminiApiKey()) {
       try {
-        text = await processWithGemini(base64Image, cleanMimeType, extractPrompt, requestId);
-        provider = "gemini";
+        text = await processWithGemini(base64Image, mimeType, extractPrompt);
       } catch (err) {
-        lastProviderError = err;
-        console.warn(
-          JSON.stringify({
-            event: "ocr_provider_error",
-            endpoint: "/api/ai/extract-text",
-            provider: "gemini",
-            status: err?.status || 500,
-            code: err?.code || "GEMINI_ERROR",
-            requestId,
-            userId,
-            timestamp: new Date().toISOString(),
-          })
-        );
+        console.warn("[extract-text] Gemini failed:", err.message);
       }
     }
 
     if (!text && process.env.OPENROUTER_API_KEY?.trim()) {
       try {
-        text = await callOpenRouter(extractPrompt, base64Image, cleanMimeType);
-        provider = "openrouter";
-      } catch (orErr) {
-        lastProviderError = lastProviderError || orErr;
-      }
+        text = await callOpenRouter(extractPrompt, base64Image, mimeType);
+      } catch {}
     }
 
     if (!text) {
-      if (cleanMimeType === "application/pdf" || cleanMimeType.includes("pdf")) {
+      if (mimeType === "application/pdf" || mimeType.includes("pdf")) {
         const pdfData = await pdfParse(Buffer.from(base64Image, "base64"));
         text = pdfData.text;
-        provider = "local-pdf-parse";
       } else {
         const worker = await Tesseract.createWorker("eng", 1);
         try {
           const { data: { text: localText } } = await worker.recognize(Buffer.from(base64Image, "base64"));
           text = localText;
-          provider = "local-tesseract";
         } finally {
           await worker.terminate();
         }
       }
     }
 
-    if (!text || !String(text).trim()) {
-      const failStatus =
-        lastProviderError?.status === 429
-          ? 429
-          : lastProviderError?.status === 502 || lastProviderError?.status === 503
-            ? lastProviderError.status
-            : 502;
-      return res.status(failStatus).json({
-        success: false,
-        code: lastProviderError?.code || "OCR_EXTRACTION_FAILED",
-        message: "Failed to extract text from document.",
-        requestId,
-      });
+    if (!text) {
+      return res.status(500).json({ success: false, message: "Failed to extract text from image" });
     }
 
-    return res.json({ success: true, text, provider, message: "Text extracted successfully", requestId });
+    return res.json({ success: true, text, message: "Text extracted successfully" });
   } catch (error) {
-    console.error(
-      JSON.stringify({
-        event: "ocr_failed",
-        endpoint: "/api/ai/extract-text",
-        status: error.status || 500,
-        code: error.code || "OCR_INTERNAL_ERROR",
-        requestId,
-        userId,
-        timestamp: new Date().toISOString(),
-      })
-    );
-    return res.status(error.status || 500).json({
-      success: false,
-      code: error.code || "OCR_INTERNAL_ERROR",
-      message: "Failed to extract text",
-      requestId,
-    });
+    console.error("[extract-text] Error:", error.message);
+    return res.status(500).json({ success: false, message: "Failed to extract text", error: error.message });
   }
 });
 
