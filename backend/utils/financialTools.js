@@ -140,6 +140,7 @@ export const getDashboardSummary = async ({ userId, period = "this-month" }) => 
   const filteredPurchases = purchases.filter(
     (inv) =>
       inv.status !== "cancelled" &&
+      inv.status !== "draft" &&
       dateRange.isDateInPeriod(inv.createdAt || inv.billDate)
   );
 
@@ -257,6 +258,7 @@ export const getTotalPayables = async ({ userId, period = "this-month" }) => {
   const openBills = records.filter(
     (item) =>
       item.status !== "cancelled" &&
+      item.status !== "draft" &&
       dateRange.isDateInPeriod(item.createdAt || item.billDate) &&
       isOpenInvoice(item)
   );

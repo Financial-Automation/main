@@ -164,6 +164,91 @@ export async function runPurchaseDraftAndPaymentAuthRegression() {
   assert.strictEqual(completedPurRes.body.invoice.balance, 7000, "Completed purchase invoice balance should equal ₹7,000");
   console.log("   ✓ Supplier payables synced with outstanding balance of ₹7,000");
 
+  // 4d. Delete the completed purchase invoice and confirm cascade (bookkeeping removed, stock reversed, payables back to 0)
+  const delRes = await request(`/purchase-invoice/${completedInvoiceId}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${tokenA}` }
+  });
+  assert.strictEqual(delRes.status, 200, "Deleting completed purchase invoice should succeed");
+
+  const bkAfterDelRes = await request("/bookkeeping/all", {
+    headers: { Authorization: `Bearer ${tokenA}` }
+  });
+  assert.strictEqual(bkAfterDelRes.status, 200, "Failed to fetch bookkeeping after purchase delete");
+  const leftoverBk = (bkAfterDelRes.body.entries || []).find(e => e.referenceId === `purchase_inv_${completedInvoiceId}`);
+  assert.strictEqual(leftoverBk, undefined, "Bookkeeping entry should be removed when purchase invoice is deleted");
+
+  const invAfterDelRes = await request("/inventory/all", {
+    headers: { Authorization: `Bearer ${tokenA}` }
+  });
+  assert.strictEqual(invAfterDelRes.status, 200, "Failed to fetch inventory after purchase delete");
+  const afterDelItemsList = Array.isArray(invAfterDelRes.body) ? invAfterDelRes.body : (invAfterDelRes.body.items || []);
+  const reversedItem = afterDelItemsList.find(i => i.itemName === `Real Stock Item ${timestamp}`);
+  assert.ok(reversedItem, "Inventory item record should still exist after stock reversal");
+  assert.strictEqual(reversedItem.quantity, 0, "Inventory quantity should be reversed back to 0 after deleting purchase invoice");
+
+  const payablesAfterDelRes = await request("/purchase-invoice/payables-summary", {
+    headers: { Authorization: `Bearer ${tokenA}` }
+  });
+  assert.strictEqual(payablesAfterDelRes.status, 200, "Payables summary request after delete failed");
+  const deletedVendorPayable = (payablesAfterDelRes.body.suppliers || []).find(v => v.supplierName === "Vendor Real Supplier");
+  assert.strictEqual(deletedVendorPayable, undefined, "Supplier payable should disappear after purchase invoice delete");
+  assert.strictEqual(payablesAfterDelRes.body.amount, 0, "Total supplier payables should return to ₹0 after deleting purchase invoice");
+  console.log("   ✓ Purchase invoice delete cascaded cleanly: bookkeeping removed, stock reversed to 0, payables back to ₹0");
+
+  // 4e. Deleting the stock item from Inventory -> In Stock must also delete its matching Purchase Invoice, bookkeeping, & payables
+  const purBiRes = await request("/purchase-invoice/create", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${tokenA}` }
+  }, {
+    supplierName: "Bidirectional Supplier",
+    billNo: `PUR-BI-${timestamp}`,
+    billDate: new Date().toISOString().split("T")[0],
+    status: "completed",
+    paymentMethod: "credit",
+    items: [
+      { itemName: `Bi Stock Item ${timestamp}`, quantity: 5, pricePerUnit: 500, taxPercent: 0, amount: 2500 }
+    ],
+    subtotal: 2500,
+    totalTax: 0,
+    total: 2500,
+    paid: 0,
+    balance: 2500
+  });
+  assert.strictEqual(purBiRes.status, 201, "Bidirectional purchase invoice creation failed");
+  const purBiId = purBiRes.body.invoice._id;
+
+  const invBiListRes = await request("/inventory/all", {
+    headers: { Authorization: `Bearer ${tokenA}` }
+  });
+  const biItems = Array.isArray(invBiListRes.body) ? invBiListRes.body : (invBiListRes.body.items || []);
+  const biStockDoc = biItems.find(i => i.itemName === `Bi Stock Item ${timestamp}`);
+  assert.ok(biStockDoc, "Bidirectional stock item must exist before deletion");
+
+  const delStockRes = await request(`/inventory/${biStockDoc._id}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${tokenA}` }
+  });
+  assert.strictEqual(delStockRes.status, 200, "Deleting stock item should succeed");
+
+  const purAllAfterStockDel = await request("/purchase-invoice/all", {
+    headers: { Authorization: `Bearer ${tokenA}` }
+  });
+  const orphanedPur = (purAllAfterStockDel.body.invoices || []).find(p => p._id === purBiId);
+  assert.strictEqual(orphanedPur, undefined, "Purchase invoice MUST be deleted when its stock item is deleted");
+
+  const bkAfterStockDel = await request("/bookkeeping/all", {
+    headers: { Authorization: `Bearer ${tokenA}` }
+  });
+  const orphanedBk = (bkAfterStockDel.body.entries || []).find(e => e.referenceId === `purchase_inv_${purBiId}`);
+  assert.strictEqual(orphanedBk, undefined, "Bookkeeping entry MUST be deleted when stock item is deleted");
+
+  const payablesAfterStockDel = await request("/purchase-invoice/payables-summary", {
+    headers: { Authorization: `Bearer ${tokenA}` }
+  });
+  assert.strictEqual(payablesAfterStockDel.body.amount, 0, "Total payables MUST return to ₹0 when stock item is deleted");
+  console.log("   ✓ Bidirectional stock delete cascaded cleanly: Purchase History, Bookkeeping & Payables removed");
+
   console.log("\n✅ PURCHASE DRAFT & PAYMENT AUTH REGRESSION TEST SUITE PASSED 100%");
 }
 

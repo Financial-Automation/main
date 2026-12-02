@@ -84,6 +84,109 @@ export async function runFinancialRegression() {
   assert.strictEqual(gstRes.status, 200, "GST Analytics must return 200");
   console.log("   ✓ Tax & GST Analytics generated successfully");
 
+  // Step 8: Test Credit Sales Recognition in Profit & Loss (Accrual Sales vs Cash Bookkeeping)
+  console.log("\n7. Testing Credit Sales Recognition in Profit & Loss...");
+  const draftCreditRes = await request("/invoice/create", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` }
+  }, {
+    invoiceNumber: `INV-DRAFT-CR-${timestamp}`,
+    invoiceDate: new Date().toISOString(),
+    dueDate: new Date(Date.now() + 15 * 86400000).toISOString(),
+    businessName: "Financial Test Business",
+    customerName: "Draft Credit Client",
+    items: [{ productName: "Draft Credit Item", quantity: 1, unitPrice: 15000, total: 15000 }],
+    subtotal: 15000,
+    taxAmount: 0,
+    grandTotal: 15000,
+    amountPaid: 0,
+    balanceDue: 15000,
+    paymentMethod: "credit",
+    status: "draft"
+  });
+  assert.strictEqual(draftCreditRes.status, 201, "Draft credit invoice creation failed");
+
+  const plAfterDraftRes = await request("/profitloss/generate?period=this-month", {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  assert.strictEqual(plAfterDraftRes.status, 200);
+  assert.strictEqual(plAfterDraftRes.body.sales, 100000, "Draft credit invoice must NOT be included in P&L sales");
+  assert.strictEqual(plAfterDraftRes.body.totalRevenue, 100000, "Draft credit invoice must NOT be included in P&L revenue");
+
+  const creditInvRes = await request("/invoice/create", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` }
+  }, {
+    invoiceNumber: `INV-CREDIT-${timestamp}`,
+    invoiceDate: new Date().toISOString(),
+    dueDate: new Date(Date.now() + 15 * 86400000).toISOString(),
+    businessName: "Financial Test Business",
+    customerName: "Credit Buyer",
+    items: [{ productName: "Sold Credit Product", quantity: 1, unitPrice: 25000, total: 25000 }],
+    subtotal: 25000,
+    taxAmount: 0,
+    grandTotal: 25000,
+    amountPaid: 0,
+    balanceDue: 25000,
+    paymentMethod: "credit",
+    status: "sent"
+  });
+  assert.strictEqual(creditInvRes.status, 201, "Credit invoice creation failed");
+  const creditInvoiceId = creditInvRes.body.invoiceId || creditInvRes.body.invoice._id;
+
+  const bkRes = await request("/bookkeeping/all", {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  assert.strictEqual(bkRes.status, 200);
+  const creditBkEntry = (bkRes.body.entries || []).find(e => e.referenceId === `invoice_${creditInvoiceId}`);
+  assert.strictEqual(creditBkEntry, undefined, "Unpaid credit invoice must remain absent from Bookkeeping cash income");
+
+  const plAfterCreditRes = await request("/profitloss/generate?period=this-month", {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  assert.strictEqual(plAfterCreditRes.status, 200);
+  assert.strictEqual(plAfterCreditRes.body.sales, 125000, "P&L Sales MUST recognize finalized ₹25,000 credit invoice");
+  assert.strictEqual(plAfterCreditRes.body.totalRevenue, 125000, "P&L Total Revenue MUST recognize finalized ₹25,000 credit invoice");
+  assert.ok(plAfterCreditRes.body.netProfit >= 125000, "P&L Net Profit MUST include finalized credit sale");
+  assert.strictEqual(plAfterCreditRes.body.cashNetProfit, 100000, "Dashboard Top cashNetProfit MUST remain unchanged by unpaid credit sales");
+
+  const partialCreditRes = await request("/invoice/create", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` }
+  }, {
+    invoiceNumber: `INV-PARTIAL-CR-${timestamp}`,
+    invoiceDate: new Date().toISOString(),
+    dueDate: new Date(Date.now() + 15 * 86400000).toISOString(),
+    businessName: "Financial Test Business",
+    customerName: "Partial Credit Buyer",
+    items: [{ productName: "Partial Credit Product", quantity: 1, unitPrice: 10000, total: 10000 }],
+    subtotal: 10000,
+    taxAmount: 0,
+    grandTotal: 10000,
+    amountPaid: 4000,
+    balanceDue: 6000,
+    paymentMethod: "credit",
+    status: "partial"
+  });
+  assert.strictEqual(partialCreditRes.status, 201, "Partial credit invoice creation failed");
+
+  const plAfterPartialRes = await request("/profitloss/generate?period=this-month", {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  assert.strictEqual(plAfterPartialRes.status, 200);
+  assert.strictEqual(plAfterPartialRes.body.sales, 135000, "P&L Sales MUST count partial-paid credit invoice once at full ₹10,000 without double counting");
+  assert.strictEqual(plAfterPartialRes.body.totalRevenue, 135000, "P&L Total Revenue MUST equal ₹1,35,000");
+
+  // Verify Cash Flow Statement reports actual collected cash (100,000 + 4,000 = 104,000) and Month-Year period resolution
+  const cfAfterPartialRes = await request("/cashflow-statement/generate?period=this-month", {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  assert.strictEqual(cfAfterPartialRes.status, 200);
+  assert.strictEqual(cfAfterPartialRes.body.totalInflow, 104000, "Cash Flow inflow MUST equal strictly collected cash (₹1,04,000)");
+  assert.strictEqual(cfAfterPartialRes.body.cashFlow.receivables, 31000, "Cumulative open receivables MUST include credit + partial unpaid balances (excluding drafts)");
+
+  console.log("   ✓ P&L recognized full credit & partial-paid sales without double counting, Dashboard top cashNetProfit & Cash Flow stayed accurate");
+
   console.log("\n✅ FINANCIAL REGRESSION TEST SUITE PASSED 100%");
 }
 

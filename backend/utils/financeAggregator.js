@@ -70,6 +70,28 @@ export function resolvePeriod(period) {
     } else if (period === "this-year") {
         startDate = new Date(now.getFullYear(), 0, 1);
         endDate = new Date(now.getFullYear(), 12, 0, 23, 59, 59, 999);
+    } else if (typeof period === "string" && period.trim()) {
+        const cleaned = period.trim();
+        const quarterMatch = cleaned.match(/^Q([1-4])\s+(\d{4})$/i);
+        const yearMatch = cleaned.match(/^(\d{4})$/);
+        const monthYearMatch = cleaned.match(/^([a-zA-Z]+)\s+(\d{4})$/);
+
+        if (quarterMatch) {
+            const qIdx = Number(quarterMatch[1]) - 1;
+            const yr = Number(quarterMatch[2]);
+            startDate = new Date(yr, qIdx * 3, 1);
+            endDate = new Date(yr, (qIdx + 1) * 3, 0, 23, 59, 59, 999);
+        } else if (yearMatch) {
+            const yr = Number(yearMatch[1]);
+            startDate = new Date(yr, 0, 1);
+            endDate = new Date(yr, 12, 0, 23, 59, 59, 999);
+        } else if (monthYearMatch) {
+            const parsed = new Date(`${monthYearMatch[1]} 1, ${monthYearMatch[2]}`);
+            if (!isNaN(parsed.getTime())) {
+                startDate = new Date(parsed.getFullYear(), parsed.getMonth(), 1);
+                endDate = new Date(parsed.getFullYear(), parsed.getMonth() + 1, 0, 23, 59, 59, 999);
+            }
+        }
     }
 
     return { startDate, endDate };
@@ -101,24 +123,67 @@ export async function getFinanceMetrics(userId, start, end) {
             ...userFilter,
             isDeleted: { $ne: true },
             date: { $gte: startDate, $lte: endDate }
-        }).select("type amount category date").lean(),
+        }).select("type amount category date referenceId").lean(),
         Invoice ? Invoice.find({
             ...userFilter,
             isDeleted: { $ne: true },
             sourceInvoiceType: { $ne: "purchase" },
             invoiceDate: { $lte: endDate }
-        }).select("paymentStatus status balanceDue balance grandTotal total amountPaid paid paymentMethod saleType taxAmount totalTax").lean() : Promise.resolve([]),
+        }).select("paymentStatus status balanceDue balance grandTotal total amountPaid paid paymentMethod saleType isCredit taxAmount totalTax invoiceDate createdAt invoiceNumber").lean() : Promise.resolve([]),
         PurchaseInvoice ? PurchaseInvoice.find({
             ...userFilter,
             isDeleted: { $ne: true },
             createdAt: { $lte: endDate }
-        }).select("status balance total paid totalTax").lean() : Promise.resolve([])
+        }).select("status balance total paid totalTax createdAt billDate paymentMethod").lean() : Promise.resolve([])
     ]);
 
     const bkIncomeEntries = bookkeepingEntries.filter(e => e.type === "income" || e.type === "Income");
     const bkExpenseEntries = bookkeepingEntries.filter(e => e.type === "expense" || e.type === "Expense");
 
-    const totalRevenue = bkIncomeEntries.reduce((sum, e) => sum + (e.amount || 0), 0);
+    const bkIncomeByRef = new Map();
+    bkIncomeEntries.forEach(e => {
+        if (e.referenceId) {
+            bkIncomeByRef.set(e.referenceId, (bkIncomeByRef.get(e.referenceId) || 0) + (Number(e.amount) || 0));
+        }
+    });
+
+    // Accrual sales recognition for Profit & Loss:
+    // Any finalized (non-draft, non-cancelled) sales invoice in the period counts as a completed sale
+    // for its full invoice amount, including credit or partially-paid invoices where BookkeepingEntry
+    // only logs cash collected.
+    const unbookedCreditSales = salesInvoices.reduce((sum, inv) => {
+        const status = String(inv.status || "").trim().toLowerCase();
+        const payStatus = String(inv.paymentStatus || "").trim().toLowerCase();
+        if (status === "draft" || status === "cancelled" || payStatus === "cancelled") {
+            return sum;
+        }
+
+        const invDate = new Date(inv.invoiceDate || inv.createdAt);
+        if (isNaN(invDate.getTime()) || invDate < startDate || invDate > endDate) {
+            return sum;
+        }
+
+        const invTotal = Math.max(0, Number(inv.grandTotal ?? inv.total ?? inv.subtotal ?? 0) || 0);
+        if (invTotal <= 0) return sum;
+
+        const refById = bkIncomeByRef.get(`invoice_${inv._id}`) || 0;
+        const refByNo = inv.invoiceNumber ? (bkIncomeByRef.get(`invoice_${inv.invoiceNumber}`) || 0) : 0;
+        const alreadyInBookkeeping = refById + refByNo;
+
+        const method = String(inv.paymentMethod || inv.saleType || "").trim().toLowerCase();
+        const isCreditSale = method === "credit" || Boolean(inv.isCredit);
+        const hasInvoiceBkEntry =
+            bkIncomeByRef.has(`invoice_${inv._id}`) ||
+            Boolean(inv.invoiceNumber && bkIncomeByRef.has(`invoice_${inv.invoiceNumber}`));
+        if (!isCreditSale && !hasInvoiceBkEntry) {
+            return sum;
+        }
+
+        return sum + Math.max(0, invTotal - alreadyInBookkeeping);
+    }, 0);
+
+    const bkTotalIncome = bkIncomeEntries.reduce((sum, e) => sum + (e.amount || 0), 0);
+    const totalRevenue = bkTotalIncome + unbookedCreditSales;
     const totalExpenses = bkExpenseEntries.reduce((sum, e) => sum + (e.amount || 0), 0);
 
     // Group bookkeeping expenses by category
@@ -141,54 +206,69 @@ export async function getFinanceMetrics(userId, start, end) {
     const profitMargin = totalRevenue > 0 ? (netProfit / totalRevenue) * 100 : 0;
 
     // Accounts Receivable and Accounts Payable
-    const salesInvoiceOutstanding = salesInvoices
-        .filter(inv => {
-            const method = String(inv.paymentMethod || inv.saleType || "").trim().toLowerCase();
-            const isCredit = method === "credit";
-            if (isCredit) return true;
-            return inv.paymentStatus !== "paid" && inv.status !== "paid";
-        })
-        .reduce((sum, inv) => {
-            const method = String(inv.paymentMethod || inv.saleType || "").trim().toLowerCase();
-            const isCredit = method === "credit";
-            const tot = Number(inv.grandTotal || inv.total || 0);
-            const pd = Number(inv.amountPaid !== undefined ? inv.amountPaid : (inv.paid || 0));
-            let bal = (inv.balanceDue !== undefined && inv.balanceDue !== null && !isNaN(Number(inv.balanceDue)))
-                ? Number(inv.balanceDue)
-                : ((inv.balance !== undefined && inv.balance !== null && !isNaN(Number(inv.balance)))
-                    ? Number(inv.balance)
-                    : Math.max(0, tot - pd));
-            if (isCredit && pd === 0 && bal === 0 && tot > 0) {
-                bal = tot;
-            }
-            if (pd > 0) {
-                bal = Math.max(0, tot - pd);
-            }
-            return sum + Math.max(0, bal);
-        }, 0);
+    const isInMetricsPeriod = (rawDate) => {
+        if (!rawDate) return false;
+        const d = new Date(rawDate);
+        return !isNaN(d.getTime()) && d >= startDate && d <= endDate;
+    };
 
-    const purchaseInvoiceOutstanding = purchaseInvoices.reduce((sum, inv) => {
-        if (inv.status === "cancelled" || inv.status === "paid") return sum;
+    const getSalesInvOutstanding = (inv) => {
+        const status = String(inv.status || "").trim().toLowerCase();
+        const payStatus = String(inv.paymentStatus || "").trim().toLowerCase();
+        if (status === "draft" || status === "cancelled" || payStatus === "cancelled") return 0;
+
+        const method = String(inv.paymentMethod || inv.saleType || "").trim().toLowerCase();
+        const isCredit = method === "credit" || Boolean(inv.isCredit);
+        if (!isCredit && payStatus === "paid" && status === "paid") return 0;
+
+        const tot = Number(inv.grandTotal || inv.total || 0);
+        const pd = Number(inv.amountPaid !== undefined ? inv.amountPaid : (inv.paid || 0));
+        let bal = (inv.balanceDue !== undefined && inv.balanceDue !== null && !isNaN(Number(inv.balanceDue)))
+            ? Number(inv.balanceDue)
+            : ((inv.balance !== undefined && inv.balance !== null && !isNaN(Number(inv.balance)))
+                ? Number(inv.balance)
+                : Math.max(0, tot - pd));
+        if (isCredit && pd === 0 && bal === 0 && tot > 0) {
+            bal = tot;
+        }
+        if (pd > 0) {
+            bal = Math.max(0, tot - pd);
+        }
+        return Math.max(0, bal);
+    };
+
+    const getPurchaseInvOutstanding = (inv) => {
+        if (inv.status === "cancelled" || inv.status === "paid" || inv.status === "draft") return 0;
         const tot = Number(inv.total || 0);
         const pd = Number(inv.paid || 0);
         const bal = (inv.balance !== undefined && inv.balance !== null && !isNaN(Number(inv.balance)))
             ? Number(inv.balance)
             : Math.max(0, tot - pd);
-        return sum + Math.max(0, bal);
-    }, 0);
+        return Math.max(0, bal);
+    };
 
-    const totalCashInflow = Math.max(0, totalRevenue - salesInvoiceOutstanding);
-    const totalCashOutflow = Math.max(0, totalExpenses - purchaseInvoiceOutstanding);
+    const salesInvoiceOutstanding = salesInvoices.reduce((sum, inv) => sum + getSalesInvOutstanding(inv), 0);
+    const periodSalesInvoiceOutstanding = salesInvoices
+        .filter(inv => isInMetricsPeriod(inv.invoiceDate || inv.createdAt))
+        .reduce((sum, inv) => sum + getSalesInvOutstanding(inv), 0);
+
+    const purchaseInvoiceOutstanding = purchaseInvoices.reduce((sum, inv) => sum + getPurchaseInvOutstanding(inv), 0);
+    const periodPurchaseInvoiceOutstanding = purchaseInvoices
+        .filter(inv => isInMetricsPeriod(inv.createdAt || inv.billDate))
+        .reduce((sum, inv) => sum + getPurchaseInvOutstanding(inv), 0);
+
+    const totalCashInflow = Math.max(0, totalRevenue - periodSalesInvoiceOutstanding);
+    const totalCashOutflow = Math.max(0, totalExpenses - periodPurchaseInvoiceOutstanding);
     const netCashFlow = totalCashInflow - totalCashOutflow;
 
-    const salesRevenue = bkIncomeEntries.filter(e => e.category === "Sales").reduce((sum, e) => sum + (e.amount || 0), 0);
+    const salesRevenue = bkIncomeEntries.filter(e => e.category === "Sales").reduce((sum, e) => sum + (e.amount || 0), 0) + unbookedCreditSales;
     const inventorySalesRevenue = bkIncomeEntries.filter(e => e.category === "Inventory Sales").reduce((sum, e) => sum + (e.amount || 0), 0);
 
     return {
         period: { start: startDate, end: endDate },
         revenue: {
             sales: salesRevenue,
-            bookkeepingIncome: totalRevenue,
+            bookkeepingIncome: bkTotalIncome,
             inventorySales: inventorySalesRevenue,
             total: totalRevenue
         },
@@ -212,7 +292,22 @@ export async function getFinanceMetrics(userId, start, end) {
             net: netCashFlow,
             receivables: salesInvoiceOutstanding,
             payables: purchaseInvoiceOutstanding,
-            gstPayable: Math.max(0, salesInvoices.reduce((sum, inv) => sum + (inv.taxAmount || 0), 0) - purchaseInvoices.reduce((sum, inv) => sum + (inv.totalTax || 0), 0))
+            gstPayable: Math.max(
+                0,
+                salesInvoices
+                    .filter(inv => {
+                        const st = String(inv.status || "").trim().toLowerCase();
+                        const pst = String(inv.paymentStatus || "").trim().toLowerCase();
+                        return st !== "draft" && st !== "cancelled" && pst !== "cancelled" && isInMetricsPeriod(inv.invoiceDate || inv.createdAt);
+                    })
+                    .reduce((sum, inv) => sum + (Number(inv.taxAmount) || 0), 0) -
+                purchaseInvoices
+                    .filter(inv => {
+                        const st = String(inv.status || "").trim().toLowerCase();
+                        return st !== "draft" && st !== "cancelled" && isInMetricsPeriod(inv.createdAt || inv.billDate);
+                    })
+                    .reduce((sum, inv) => sum + (Number(inv.totalTax) || 0), 0)
+            )
         }
     };
 });
@@ -298,7 +393,7 @@ export async function getLiveBalanceSheet(userId, period = "this-month") {
         }, 0);
 
     const accountsPayable = purchaseInvoices.reduce((sum, inv) => {
-        if (inv.status === "cancelled" || inv.status === "paid") return sum;
+        if (inv.status === "cancelled" || inv.status === "paid" || inv.status === "draft") return sum;
         const tot = Number(inv.total || 0);
         const pd = Number(inv.paid || 0);
         const bal = (inv.balance !== undefined && inv.balance !== null && !isNaN(Number(inv.balance)))
@@ -396,7 +491,7 @@ export async function getGstAnalytics(userId, period = "this-month") {
         ]
     };
 
-    // 1. Fetch Sales Invoices
+    // 1. Fetch Sales Invoices (exclude drafts and cancelled)
     const Invoice = getInvoiceModel();
     let salesInvoices = [];
     if (Invoice) {
@@ -404,6 +499,8 @@ export async function getGstAnalytics(userId, period = "this-month") {
             ...userFilter,
             isDeleted: { $ne: true },
             sourceInvoiceType: { $ne: "purchase" },
+            status: { $nin: ["draft", "cancelled"] },
+            paymentStatus: { $ne: "cancelled" },
             invoiceDate: { $gte: startDate, $lte: endDate }
         }).select("subtotal items cgst sgst igst taxAmount totalTax").lean();
     }
@@ -415,13 +512,14 @@ export async function getGstAnalytics(userId, period = "this-month") {
         saleDate: { $gte: startDate, $lte: endDate }
     }).select("subtotal cgstAmount sgstAmount igstAmount cgst sgst igst gstAmount taxAmount").lean();
 
-    // 3. Fetch Purchase Invoices
+    // 3. Fetch Purchase Invoices (exclude drafts and cancelled)
     const PurchaseInvoice = getPurchaseInvoiceModel();
     let purchaseInvoices = [];
     if (PurchaseInvoice) {
         purchaseInvoices = await PurchaseInvoice.find({
             ...userFilter,
             isDeleted: { $ne: true },
+            status: { $nin: ["draft", "cancelled"] },
             createdAt: { $gte: startDate, $lte: endDate }
         }).select("subtotal totalCgst totalSgst totalIgst cgst sgst igst totalTax taxAmount items").lean();
     }

@@ -43,13 +43,35 @@ const CashFlow = () => {
 
   const [cashflowData, setCashflowData] = useState<CashFlowEntry[]>([]);
   const [predictions, setPredictions] = useState<PredictionData[]>([]);
+  const [historicalFromApi, setHistoricalFromApi] = useState<{ month: string; net: number; time: number }[]>([]);
   const [showPrediction, setShowPrediction] = useState(false);
+
+  useEffect(() => {
+    const fetchCashflowEntries = async () => {
+      try {
+        const token = localStorage.getItem("token");
+        if (!token) return;
+        const response = await fetch(`${API_BASE_URL}/cashflow/all`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (response.ok) {
+          const data = await response.json();
+          if (Array.isArray(data)) {
+            setCashflowData(data);
+          }
+        }
+      } catch (err) {
+        console.error("Error loading cashflow entries:", err);
+      }
+    };
+    fetchCashflowEntries();
+  }, []);
 
   const handleInputChange = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
   };
 
-  const addEntry = () => {
+  const addEntry = async () => {
     if (!formData.year || !formData.month || !formData.cashInflow || !formData.cashOutflow) {
       alert("Please fill all fields!");
       return;
@@ -73,6 +95,27 @@ const CashFlow = () => {
       time: cashflowData.length + index,
     }));
 
+    try {
+      const token = localStorage.getItem("token");
+      if (token) {
+        await fetch(`${API_BASE_URL}/cashflow/add`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            year: formData.year,
+            month: formData.month,
+            cashInflow: formData.cashInflow,
+            cashOutflow: formData.cashOutflow
+          })
+        });
+      }
+    } catch (err) {
+      console.error("Error saving cashflow entry:", err);
+    }
+
     setCashflowData((prev) => [...prev, ...newEntries]);
     setFormData((prev) => ({ ...prev, year: "", month: "", cashInflow: "", cashOutflow: "" }));
     setShowPrediction(false);
@@ -92,10 +135,17 @@ const CashFlow = () => {
             predictedNetCashFlow: p.predictedNet,
             time: p.time
           }));
+          if (Array.isArray(data.historicalPoints)) {
+            setHistoricalFromApi(data.historicalPoints.map((h: any) => ({
+              month: h.label,
+              net: h.net,
+              time: h.time
+            })));
+          }
           setPredictions(futurePredictions);
           setShowPrediction(true);
           return;
-        } else {
+        } else if (cashflowData.length < 2) {
           alert(data.message || "Not enough historical data for reliable prediction");
           setShowPrediction(false);
           return;
@@ -275,12 +325,20 @@ const CashFlow = () => {
     doc.save(`cashflow_report_${new Date().toISOString().split('T')[0]}.pdf`);
   };
 
+  const actualSeries = cashflowData.length > 0
+    ? cashflowData.map((entry) => ({
+        name: entry.month,
+        actual: entry.netCashFlow,
+        time: entry.time,
+      }))
+    : historicalFromApi.map((h) => ({
+        name: h.month,
+        actual: h.net,
+        time: h.time,
+      }));
+
   const chartData = [
-    ...cashflowData.map((entry) => ({
-      name: entry.month,
-      actual: entry.netCashFlow,
-      time: entry.time,
-    })),
+    ...actualSeries,
     ...predictions.map((pred) => ({
       name: pred.month,
       predicted: pred.predictedNetCashFlow,
