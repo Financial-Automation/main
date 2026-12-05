@@ -1,0 +1,3 @@
+# Step 7 File Inventory
+- Created: `profit_loss_engine.py`, `balance_sheet_engine.py`, `cash_flow_engine.py`, `financial_ratios_engine.py`, `src/modules/reports/{profitLoss,balanceSheet,cashflow,cashFlowStatement,financialRatios}.routes.js`, `test/step7Financials.test.js`
+- Modified: `dispatcher.py`, `routes/{profitLoss,balanceSheet,cashflow,cashFlowStatement,financialRatios}Routes.js` (re-export shims)

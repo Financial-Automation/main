@@ -1,0 +1,2 @@
+# Step 7 Financial Ratios Migration
+Migrated `financialRatiosRoutes.js` → `src/modules/reports/financialRatios.routes.js` + shim; `financial_ratios_engine.py` computes liquidity, profitability, and solvency ratios.

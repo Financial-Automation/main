@@ -8,6 +8,10 @@ from invoice_engine import (
 )
 from bookkeeping_engine import calculate_summary, validate_journal_balance
 from gst_engine import calculate_gst_summary
+from profit_loss_engine import calculate_profit_loss
+from balance_sheet_engine import calculate_balance_sheet
+from cash_flow_engine import calculate_cash_flow
+from financial_ratios_engine import calculate_financial_ratios
 
 
 def main():
@@ -46,6 +50,14 @@ def main():
             else:
                 print(json.dumps({"ok": False, "error": {"code": "UNKNOWN_ACTION", "message": f"Unknown action: {action}"}}))
                 return
+        elif engine == "profit_loss":
+            data = calculate_profit_loss(payload)
+        elif engine == "balance_sheet":
+            data = calculate_balance_sheet(payload)
+        elif engine == "cash_flow":
+            data = calculate_cash_flow(payload)
+        elif engine == "financial_ratios":
+            data = calculate_financial_ratios(payload)
         else:
             print(json.dumps({"ok": False, "error": {"code": "UNKNOWN_ENGINE", "message": f"Unknown engine: {engine}"}}))
             return
