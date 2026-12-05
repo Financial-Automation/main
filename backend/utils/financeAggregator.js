@@ -1,3 +1,4 @@
+import InventoryItem from "../models/InventoryItem.js";
 import mongoose from "mongoose";
 import BookkeepingEntry from "../models/BookkeepingEntry.js";
 import Sale from "../models/Sale.js";
@@ -43,14 +44,7 @@ const getPurchaseInvoiceModel = () => {
     }
 };
 
-const getInventoryItemModel = () => {
-    try {
-        return mongoose.model("InventoryItem");
-    } catch (e) {
-        return mongoose.model("InventoryItem", new mongoose.Schema({}, { strict: false }));
-    }
-};
-
+const getInventoryItemModel = () => InventoryItem;
 const roundDec = (val) => Math.round((Number(val) || 0) * 100) / 100;
 
 const buildUserFilter = (userId) => {

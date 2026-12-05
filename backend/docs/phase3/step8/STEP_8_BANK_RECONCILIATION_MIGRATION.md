@@ -1,0 +1,2 @@
+# Step 8 Bank Reconciliation Migration
+Migrated `bankReconciliationRoutes.js` → `src/modules/bank-reconciliation/bankReconciliation.routes.js` + shim; `bank_reconciliation_engine.py` computes `matchedCount`, `unmatchedCount`, `difference`.

@@ -1,0 +1,2 @@
+# Step 8 Fraud Detection Migration
+Migrated `fraudDetectionRoutes.js` → `src/modules/fraud-detection/fraudDetection.routes.js` + shim; `fraud_detection_engine.py` computes `riskScore` and `riskLevel` (`low`/`medium`/`high`).

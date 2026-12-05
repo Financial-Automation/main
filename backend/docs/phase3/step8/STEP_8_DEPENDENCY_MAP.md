@@ -1,0 +1,2 @@
+# Step 8 Dependency Map
+`payroll`, `bank-reconciliation`, `fraud-detection`, and `ai` routes preserve existing `Employee`, `Payroll`, `BankTransaction`, `ChatMessage`, `cfoTools`, and `geminiClient` dependencies.
