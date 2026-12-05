@@ -1,3 +1,4 @@
+import InventoryItem from "../models/InventoryItem.js";
 import express from "express";
 import mongoose from "mongoose";
 import { checkPlanLimit } from "../utils/authMiddleware.js";
@@ -841,7 +842,7 @@ router.delete("/:id", verifyToken, async (req, res) => {
 
     // 3. Cascade restore Inventory stock for all items in this invoice
     try {
-      const InventoryItem = mongoose.models.InventoryItem;
+      // InventoryItem imported from ../models/InventoryItem.js
       if (InventoryItem && Array.isArray(invoiceToDelete.items)) {
         for (const item of invoiceToDelete.items) {
           const qty = Number(item.quantity) || 0;

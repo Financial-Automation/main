@@ -1,3 +1,4 @@
+import InventoryItem from "../models/InventoryItem.js";
 import express from "express";
 import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
@@ -75,7 +76,7 @@ const purchaseInvoiceSchema = new mongoose.Schema({
 const PurchaseInvoice = mongoose.models.PurchaseInvoice || mongoose.model("PurchaseInvoice", purchaseInvoiceSchema);
 
 // Get the InventoryItem model (already registered by inventoryRoutes)
-const getInventoryModel = () => mongoose.model("InventoryItem");
+const getInventoryModel = () => InventoryItem;
 
 // Helper to enrich purchase invoice with default bank details from user if missing
 const enrichInvoiceWithBankDetails = async (invoice) => {
