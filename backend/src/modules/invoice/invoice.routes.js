@@ -12,7 +12,6 @@ import { invalidateFinanceCache } from "../../../utils/financeAggregator.js";
 import Invoice from "../../../models/Invoice.js";
 import BookkeepingEntry from "../../../models/BookkeepingEntry.js";
 import Payment from "../../../models/Payment.js";
-import { calculateAndValidateInvoice, validateAndRecalculateInvoice } from "../../../utils/invoiceCalculator.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -178,16 +177,8 @@ router.post("/create", verifyToken, async (req, res) => {
     }
 
     // Authoritative Server-Side Calculation & Validation (DEF-INV-03 & DEF-INV-05)
-    const calcResult = calculateAndValidateInvoice(invoiceData);
-    if (!calcResult.valid) {
-      return res.status(calcResult.statusCode || 400).json({
-        message: calcResult.error,
-        error: "Invoice calculation validation failed"
-      });
-    }
-
-    // Validate and recalculate invoice line items, tax breakdown, subtotal, and grand total using authoritative calculation rules
-    const validatedData = validateAndRecalculateInvoice(invoiceData, invoiceData.businessState || "Tamil Nadu");
+    const pyCalc = await callPythonEngine("invoice", "validate_and_recalculate", { ...invoiceData, sellerState: invoiceData.businessState || "Tamil Nadu" });
+    const validatedData = { ...invoiceData, ...pyCalc };
     invoiceData.stateOfSupply = validatedData.stateOfSupply;
     invoiceData.businessState = validatedData.businessState;
     if (Array.isArray(validatedData.items) && validatedData.items.length > 0) {
@@ -658,14 +649,8 @@ router.put("/:id", verifyToken, async (req, res) => {
         ...updateData,
         items: updateData.items
       };
-      const calcResult = calculateAndValidateInvoice(mergedInvoice);
-      if (!calcResult.valid) {
-        return res.status(calcResult.statusCode || 400).json({
-          message: calcResult.error,
-          error: "Invoice calculation validation failed"
-        });
-      }
-      const validatedData = validateAndRecalculateInvoice(mergedInvoice, mergedInvoice.businessState || "Tamil Nadu");
+      const pyCalc = await callPythonEngine("invoice", "validate_and_recalculate", { ...mergedInvoice, sellerState: mergedInvoice.businessState || "Tamil Nadu" });
+      const validatedData = { ...mergedInvoice, ...pyCalc };
       updateData.items = validatedData.items;
       updateData.subtotal = validatedData.subtotal;
       updateData.taxAmount = validatedData.taxAmount;

@@ -20,7 +20,7 @@ def main():
         action = req.get("action")
         payload = req.get("payload") or {}
 
-        if engine != "invoice":
+        if engine not in ("invoice", "purchase"):
             print(json.dumps({"ok": False, "error": {"code": "UNKNOWN_ENGINE", "message": f"Unknown engine: {engine}"}}))
             return
 
