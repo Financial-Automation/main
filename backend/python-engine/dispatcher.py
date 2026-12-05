@@ -1,0 +1,43 @@
+import json
+import sys
+from invoice_engine import (
+    ENGINE_VERSION,
+    calculate_line_item,
+    calculate_invoice_totals,
+    validate_and_recalculate_invoice,
+)
+
+
+def main():
+    try:
+        raw = sys.stdin.read()
+        if not raw or not raw.strip():
+            print(json.dumps({"ok": False, "error": {"code": "EMPTY_INPUT", "message": "Empty stdin payload"}}))
+            return
+
+        req = json.loads(raw)
+        engine = req.get("engine")
+        action = req.get("action")
+        payload = req.get("payload") or {}
+
+        if engine != "invoice":
+            print(json.dumps({"ok": False, "error": {"code": "UNKNOWN_ENGINE", "message": f"Unknown engine: {engine}"}}))
+            return
+
+        if action == "calculate_line_item":
+            data = calculate_line_item(payload.get("item", {}), bool(payload.get("isInterState", False)))
+        elif action == "calculate_totals":
+            data = calculate_invoice_totals(payload)
+        elif action == "validate_and_recalculate":
+            data = validate_and_recalculate_invoice(payload)
+        else:
+            print(json.dumps({"ok": False, "error": {"code": "UNKNOWN_ACTION", "message": f"Unknown action: {action}"}}))
+            return
+
+        print(json.dumps({"ok": True, "version": ENGINE_VERSION, "data": data}))
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": {"code": "PYTHON_ENGINE_ERROR", "message": str(exc)}}))
+
+
+if __name__ == "__main__":
+    main()
