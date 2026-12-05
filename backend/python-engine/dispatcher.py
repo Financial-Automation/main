@@ -12,6 +12,9 @@ from profit_loss_engine import calculate_profit_loss
 from balance_sheet_engine import calculate_balance_sheet
 from cash_flow_engine import calculate_cash_flow
 from financial_ratios_engine import calculate_financial_ratios
+from payroll_engine import calculate_payroll
+from bank_reconciliation_engine import reconcile_transactions
+from fraud_detection_engine import score_transaction
 
 
 def main():
@@ -58,6 +61,12 @@ def main():
             data = calculate_cash_flow(payload)
         elif engine == "financial_ratios":
             data = calculate_financial_ratios(payload)
+        elif engine == "payroll":
+            data = calculate_payroll(payload)
+        elif engine == "bank_reconciliation":
+            data = reconcile_transactions(payload)
+        elif engine == "fraud_detection":
+            data = score_transaction(payload)
         else:
             print(json.dumps({"ok": False, "error": {"code": "UNKNOWN_ENGINE", "message": f"Unknown engine: {engine}"}}))
             return

@@ -1,0 +1,2 @@
+# Step 8 AI Integration Audit
+Migrated `aiRoutes.js` → `src/modules/ai/ai.routes.js` + shim. Preserved `@google/genai`, `GEMINI_API_KEY` sanitization, `cfoTools.js`, and `cfoAnswerValidator.js` (422 hallucination guard).
