@@ -6,6 +6,8 @@ from invoice_engine import (
     calculate_invoice_totals,
     validate_and_recalculate_invoice,
 )
+from bookkeeping_engine import calculate_summary, validate_journal_balance
+from gst_engine import calculate_gst_summary
 
 
 def main():
@@ -20,18 +22,32 @@ def main():
         action = req.get("action")
         payload = req.get("payload") or {}
 
-        if engine not in ("invoice", "purchase"):
-            print(json.dumps({"ok": False, "error": {"code": "UNKNOWN_ENGINE", "message": f"Unknown engine: {engine}"}}))
-            return
-
-        if action == "calculate_line_item":
-            data = calculate_line_item(payload.get("item", {}), bool(payload.get("isInterState", False)))
-        elif action == "calculate_totals":
-            data = calculate_invoice_totals(payload)
-        elif action == "validate_and_recalculate":
-            data = validate_and_recalculate_invoice(payload)
+        if engine in ("invoice", "purchase"):
+            if action == "calculate_line_item":
+                data = calculate_line_item(payload.get("item", {}), bool(payload.get("isInterState", False)))
+            elif action == "calculate_totals":
+                data = calculate_invoice_totals(payload)
+            elif action == "validate_and_recalculate":
+                data = validate_and_recalculate_invoice(payload)
+            else:
+                print(json.dumps({"ok": False, "error": {"code": "UNKNOWN_ACTION", "message": f"Unknown action: {action}"}}))
+                return
+        elif engine == "bookkeeping":
+            if action == "calculate_summary":
+                data = calculate_summary(payload)
+            elif action == "validate_journal_balance":
+                data = validate_journal_balance(payload)
+            else:
+                print(json.dumps({"ok": False, "error": {"code": "UNKNOWN_ACTION", "message": f"Unknown action: {action}"}}))
+                return
+        elif engine == "gst":
+            if action == "calculate_gst_summary":
+                data = calculate_gst_summary(payload)
+            else:
+                print(json.dumps({"ok": False, "error": {"code": "UNKNOWN_ACTION", "message": f"Unknown action: {action}"}}))
+                return
         else:
-            print(json.dumps({"ok": False, "error": {"code": "UNKNOWN_ACTION", "message": f"Unknown action: {action}"}}))
+            print(json.dumps({"ok": False, "error": {"code": "UNKNOWN_ENGINE", "message": f"Unknown engine: {engine}"}}))
             return
 
         print(json.dumps({"ok": True, "version": ENGINE_VERSION, "data": data}))
