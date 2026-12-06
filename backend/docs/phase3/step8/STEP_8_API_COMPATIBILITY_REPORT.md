@@ -1,0 +1,2 @@
+# Step 8 API Compatibility Report
+All `/api/payroll/*`, `/api/bank-reconciliation/*`, `/api/fraud-detection/*`, and `/api/ai/*` endpoints preserve exact HTTP methods, URLs, middleware, and JSON contracts.

@@ -1,0 +1,2 @@
+# Step 7 API Compatibility Report
+All `/api/profitloss/*`, `/api/balance/*`, `/api/cashflow/*`, `/api/cashflow-statement/*`, and `/api/financial-ratios/*` endpoints preserve exact HTTP methods, URLs, middleware, and JSON contracts.

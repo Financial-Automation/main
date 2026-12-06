@@ -1,0 +1,4 @@
+# Frontend Architecture
+- Root `src/` is preserved for Vite (`vite.config.ts`, `tsconfig.json`, `.github/workflows/deploy.yml` compatibility).
+- Feature modules established under `src/features/`: `dashboard`, `inventory` (with `constants/`, `types/`, `services/`, `components/tabs/VoiceInventoryTab.tsx`), `invoice`, `purchase-invoice`, `invoice-templates`, `bookkeeping`, `profit-loss`, `balance-sheet`, `cash-flow`, `financial-ratios`, `tax-gst`, `payroll`, `bank-reconciliation`, and `fraud-detection`.
+- `src/pages/*` remain as route-compatible entrypoints; `src/utils/invoiceCalculator.ts` remains as non-authoritative UI preview only.

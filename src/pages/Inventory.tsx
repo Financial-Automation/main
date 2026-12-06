@@ -19,6 +19,7 @@ import { parseVoiceInventoryText } from "@/lib/voiceInventoryParser";
 import { API_BASE_URL } from "@/lib/api";
 import { generateTemplateInvoicePDF, getTemplateLayoutKey } from "@/components/invoice-templates";
 import { STANDARD_PURCHASE_TEMPLATES, getPurchaseLayoutKey } from "./PurchaseInvoiceTemplates";
+import { BUSINESS_STATE, INDIAN_STATES, GST_SLABS, UNITS } from "./inventory/inventoryConstants";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -125,17 +126,6 @@ interface PurchaseInvoice {
     ifscCode?: string;
 }
 
-const BUSINESS_STATE = "Tamil Nadu";
-
-const INDIAN_STATES = [
-    "Andaman and Nicobar Islands", "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar",
-    "Chandigarh", "Chhattisgarh", "Dadra and Nagar Haveli and Daman and Diu", "Delhi", "Goa",
-    "Gujarat", "Haryana", "Himachal Pradesh", "Jammu and Kashmir", "Jharkhand", "Karnataka",
-    "Kerala", "Ladakh", "Lakshadweep", "Madhya Pradesh", "Maharashtra", "Manipur",
-    "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Puducherry", "Punjab", "Rajasthan",
-    "Sikkim", "Tamil Nadu", "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal"
-];
-
 const Inventory = () => {
     const navigate = useNavigate();
     const [activeTab, setActiveTab] = useState("items");
@@ -163,9 +153,7 @@ const Inventory = () => {
     const [sellStateOfSupply, setSellStateOfSupply] = useState("");
     const [isSelling, setIsSelling] = useState(false);
 
-    // GST Rate Options
-    const GST_SLABS = ["0", "5", "12", "18", "28"];
-    const UNITS = ["Pcs", "Kg", "Ltr", "Mtr", "Box", "Dozen", "Pair", "Set", "Nos"];
+    // Invoice Size & Format Options
     const INVOICE_SIZES: PurchaseInvoice["invoiceSize"][] = ["A4", "A5"];
     const INVOICE_FORMATS: PurchaseInvoice["invoiceFormat"][] = ["Supermarket", "Hotel", "Stationery Shop"];
 
@@ -1198,24 +1186,50 @@ const Inventory = () => {
         return Math.max(0, total - paid);
     };
 
-    const calculatePurchaseTotals = (items: PurchaseItem[]) => {
-        const subtotal = items.reduce((sum, i) => sum + (i.quantity * i.pricePerUnit) - i.discountAmount, 0);
-        const totalSgst = items.reduce((sum, i) => sum + i.sgstAmount, 0);
-        const totalCgst = items.reduce((sum, i) => sum + i.cgstAmount, 0);
-        const totalIgst = items.reduce((sum, i) => sum + i.igstAmount, 0);
-        const totalTax = totalSgst + totalCgst + totalIgst;
-        const total = items.reduce((sum, i) => sum + i.amount, 0);
-        return {
-            subtotal: Math.round(subtotal * 100) / 100,
-            totalSgst: Math.round(totalSgst * 100) / 100,
-            totalCgst: Math.round(totalCgst * 100) / 100,
-            totalIgst: Math.round(totalIgst * 100) / 100,
-            totalTax: Math.round(totalTax * 100) / 100,
-            total: Math.round(total * 100) / 100,
-        };
+    const calculatePurchaseOnBackend = async (itemsList: PurchaseItem[]) => {
+        if (itemsList.length === 0) {
+            return { subtotal: 0, totalSgst: 0, totalCgst: 0, totalIgst: 0, totalTax: 0, total: 0 };
+        }
+        try {
+            const token = localStorage.getItem("token");
+            const res = await fetch(`${API_BASE_URL}/purchase-invoice/calculate`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${token}`,
+                },
+                body: JSON.stringify({
+                    items: itemsList.map(i => ({
+                        quantity: i.quantity,
+                        unitPrice: i.pricePerUnit,
+                        taxRate: i.taxPercent,
+                        taxMode: i.priceWithTax ? "inclusive" : "exclusive",
+                        discount: i.discountAmount,
+                        discountType: "fixed",
+                    })),
+                    placeOfSupply: purchaseInvoice.stateOfSupply,
+                    sellerState: BUSINESS_STATE,
+                    paidAmount: purchaseInvoice.paid || 0,
+                }),
+            });
+            if (res.ok) {
+                const data = await res.json();
+                return {
+                    subtotal: Number(data.subtotal || 0),
+                    totalSgst: Number(data.sgst || 0),
+                    totalCgst: Number(data.cgst || 0),
+                    totalIgst: Number(data.igst || 0),
+                    totalTax: Number(data.totalTax || 0),
+                    total: Number(data.grandTotal || 0),
+                };
+            }
+        } catch (err) {
+            console.error("Backend purchase calculation failed:", err);
+        }
+        return { subtotal: 0, totalSgst: 0, totalCgst: 0, totalIgst: 0, totalTax: 0, total: 0 };
     };
 
-    const addPurchaseItem = () => {
+    const addPurchaseItem = async () => {
         if (!purchaseNewItem.itemName || !purchaseNewItem.pricePerUnit) {
             toast.error("Please enter item name and price");
             return;
@@ -1251,7 +1265,7 @@ const Inventory = () => {
         };
 
         const updatedItems = [...purchaseInvoice.items, item];
-        const totals = calculatePurchaseTotals(updatedItems);
+        const totals = await calculatePurchaseOnBackend(updatedItems);
 
         setPurchaseInvoice(prev => ({
             ...prev,
@@ -1276,9 +1290,9 @@ const Inventory = () => {
         toast.success("Item added to purchase invoice");
     };
 
-    const removePurchaseItem = (itemId: string) => {
+    const removePurchaseItem = async (itemId: string) => {
         const updatedItems = purchaseInvoice.items.filter(i => i.id !== itemId);
-        const totals = calculatePurchaseTotals(updatedItems);
+        const totals = await calculatePurchaseOnBackend(updatedItems);
         setPurchaseInvoice(prev => ({
             ...prev,
             items: updatedItems,

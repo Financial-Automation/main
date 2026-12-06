@@ -1,0 +1,2 @@
+# Step 7 Financial Rules Audit
+Preserved exact P&L, Balance Sheet (`Assets = Liabilities + Equity`), Cash Flow (`Closing = Opening + Net`), and Financial Ratios (`Current`, `Quick`, `Gross Margin`, `Net Margin`, `Debt/Equity`) rules using Python `Decimal` (`ROUND_HALF_UP`).

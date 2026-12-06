@@ -1,0 +1,3 @@
+# Step 9 Migration Compliance Matrix
+- **Steps 1–8 Modules Migrated:** Bootstrap/Config, Auth/Subscription Middleware, Inventory (`InventoryItem`), Sales Invoice, Purchase Invoice, Bookkeeping, Tax/GST, Reports (P&L, Balance Sheet, Cash Flow, Financial Ratios), Payroll, Bank Reconciliation, Fraud Detection, AI.
+- **Compliance:** **100% of targeted financial automation modules** have modular `src/modules/` routers, backward-compatible `routes/` shims, and `Decimal`-based Python engines wired via `pythonBridge.js`.

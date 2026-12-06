@@ -1,0 +1,2 @@
+# Step 10 Finance Aggregator Audit
+- `backend/utils/financeAggregator.js` handles MongoDB retrieval, period resolution (`resolvePeriod`), and cache invalidation (`invalidateFinanceCache`), while Python engines (`profit_loss_engine.py`, `balance_sheet_engine.py`, `cash_flow_engine.py`, `financial_ratios_engine.py`, `gst_engine.py`) provide authoritative `Decimal` calculations.

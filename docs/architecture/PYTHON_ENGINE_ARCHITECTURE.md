@@ -1,0 +1,2 @@
+# Python Engine Architecture
+`backend/python-engine/dispatcher.py` routes JSON `stdin`/`stdout` requests to 10 `Decimal` (`ROUND_HALF_UP`) engines: `invoice_engine.py`, `bookkeeping_engine.py`, `gst_engine.py`, `profit_loss_engine.py`, `balance_sheet_engine.py`, `cash_flow_engine.py`, `financial_ratios_engine.py`, `payroll_engine.py`, `bank_reconciliation_engine.py`, `fraud_detection_engine.py`.
