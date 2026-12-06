@@ -1,0 +1,2 @@
+# Migration Report
+Completed Steps 1–13 on `backend-restructure`: modularized backend, extracted `InventoryItem.js`, wired 10 Python `Decimal` engines, removed 19 unused/legacy files, and delegated `Inventory.tsx` purchase totals to Python.

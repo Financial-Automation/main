@@ -1,0 +1,2 @@
+# API Contracts
+All 21 `/api/*` route groups, HTTP methods, status codes, and JSON contracts are preserved 100%, plus `POST /api/invoice/calculate` and `POST /api/purchase-invoice/calculate` for authoritative Python calculation previews.

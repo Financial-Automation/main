@@ -1,0 +1,2 @@
+# Module Dependency Map
+Frontend (`src/`) → Express (`backend/src/app.js` + `middleware/authMiddleware.js`) → Domain Modules (`backend/src/modules/*`) → `pythonBridge.js` → `dispatcher.py` → Python Engines. MongoDB models live in `backend/models/` (including extracted `InventoryItem.js`).

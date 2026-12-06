@@ -1,0 +1,2 @@
+# Data Flow Diagram
+`React UI` → `POST /api/*` → `authenticateUser` + `checkSubscription` + `checkModuleAccess` → `Module Route` → `callPythonEngine(...)` → `Python Decimal Engine` → `Mongoose Persistence` → `invalidateFinanceCache` → `JSON Response`.
