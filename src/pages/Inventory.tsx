@@ -1198,23 +1198,6 @@ const Inventory = () => {
         return Math.max(0, total - paid);
     };
 
-    const calculatePurchaseTotals = (items: PurchaseItem[]) => {
-        const subtotal = items.reduce((sum, i) => sum + (i.quantity * i.pricePerUnit) - i.discountAmount, 0);
-        const totalSgst = items.reduce((sum, i) => sum + i.sgstAmount, 0);
-        const totalCgst = items.reduce((sum, i) => sum + i.cgstAmount, 0);
-        const totalIgst = items.reduce((sum, i) => sum + i.igstAmount, 0);
-        const totalTax = totalSgst + totalCgst + totalIgst;
-        const total = items.reduce((sum, i) => sum + i.amount, 0);
-        return {
-            subtotal: Math.round(subtotal * 100) / 100,
-            totalSgst: Math.round(totalSgst * 100) / 100,
-            totalCgst: Math.round(totalCgst * 100) / 100,
-            totalIgst: Math.round(totalIgst * 100) / 100,
-            totalTax: Math.round(totalTax * 100) / 100,
-            total: Math.round(total * 100) / 100,
-        };
-    };
-
     const calculatePurchaseOnBackend = async (itemsList: PurchaseItem[]) => {
         if (itemsList.length === 0) {
             return { subtotal: 0, totalSgst: 0, totalCgst: 0, totalIgst: 0, totalTax: 0, total: 0 };
