@@ -19,6 +19,7 @@ import { parseVoiceInventoryText } from "@/lib/voiceInventoryParser";
 import { API_BASE_URL } from "@/lib/api";
 import { generateTemplateInvoicePDF, getTemplateLayoutKey } from "@/components/invoice-templates";
 import { STANDARD_PURCHASE_TEMPLATES, getPurchaseLayoutKey } from "./PurchaseInvoiceTemplates";
+import { BUSINESS_STATE, INDIAN_STATES, GST_SLABS, UNITS } from "./inventory/inventoryConstants";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -125,17 +126,6 @@ interface PurchaseInvoice {
     ifscCode?: string;
 }
 
-const BUSINESS_STATE = "Tamil Nadu";
-
-const INDIAN_STATES = [
-    "Andaman and Nicobar Islands", "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar",
-    "Chandigarh", "Chhattisgarh", "Dadra and Nagar Haveli and Daman and Diu", "Delhi", "Goa",
-    "Gujarat", "Haryana", "Himachal Pradesh", "Jammu and Kashmir", "Jharkhand", "Karnataka",
-    "Kerala", "Ladakh", "Lakshadweep", "Madhya Pradesh", "Maharashtra", "Manipur",
-    "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Puducherry", "Punjab", "Rajasthan",
-    "Sikkim", "Tamil Nadu", "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal"
-];
-
 const Inventory = () => {
     const navigate = useNavigate();
     const [activeTab, setActiveTab] = useState("items");
@@ -163,9 +153,7 @@ const Inventory = () => {
     const [sellStateOfSupply, setSellStateOfSupply] = useState("");
     const [isSelling, setIsSelling] = useState(false);
 
-    // GST Rate Options
-    const GST_SLABS = ["0", "5", "12", "18", "28"];
-    const UNITS = ["Pcs", "Kg", "Ltr", "Mtr", "Box", "Dozen", "Pair", "Set", "Nos"];
+    // Invoice Size & Format Options
     const INVOICE_SIZES: PurchaseInvoice["invoiceSize"][] = ["A4", "A5"];
     const INVOICE_FORMATS: PurchaseInvoice["invoiceFormat"][] = ["Supermarket", "Hotel", "Stationery Shop"];
 
