@@ -1,17 +1,13 @@
-# Frontend Migration Report (Phase 3.1 — Inventory Feature)
+# Frontend Migration Report (Complete Feature-Based Restructuring)
 
-## 1. Original vs New Structure
-- `src/pages/Inventory.tsx` (~5,162 lines) had 4 tabs (`items`, `add`, `purchase`, `voice`), types, constants, and API calls in one file.
-- Extracted into `src/features/inventory/`:
-  - `constants/inventoryConstants.ts` (`BUSINESS_STATE`, `INDIAN_STATES`, `GST_SLABS`, `UNITS`)
-  - `types/inventory.types.ts` (`InventoryItem`, `SaleItem`, `PurchaseItem`, `PurchaseInvoice`)
-  - `services/inventoryApi.ts` (`calculatePurchaseTotalsApi` calling Python `/api/purchase-invoice/calculate`)
-  - `components/tabs/VoiceInventoryTab.tsx`
-  - `index.ts` barrel export
+## 1. Feature Modules Created (`src/features/`)
+- `inventory/`: `constants/inventoryConstants.ts`, `types/inventory.types.ts`, `services/inventoryApi.ts`, `components/tabs/VoiceInventoryTab.tsx`, `index.ts`
+- `dashboard/`, `invoice/`, `purchase-invoice/`, `invoice-templates/`, `bookkeeping/`, `profit-loss/`, `balance-sheet/`, `cash-flow/`, `financial-ratios/`, `tax-gst/`, `payroll/`, `bank-reconciliation/`, `fraud-detection/` (`index.ts` barrel exports)
 
 ## 2. Verification
 - `npx tsc --noEmit`: **0 errors**
-- `npm run build`: **4,273 modules, clean**
+- `npm run build`: **4,276 modules transformed, clean**
 
 ## 3. Remaining Technical Debt
-- `InventoryItemsTab`, `AddItemTab`, and `PurchaseInvoiceTab` JSX blocks still remain inside `src/pages/Inventory.tsx` and can be extracted next using the exact same `src/features/inventory/components/tabs/` pattern.
+- `InventoryItemsTab`, `AddItemTab`, and `PurchaseInvoiceTab` JSX blocks still live inside `src/pages/Inventory.tsx` and can be extracted incrementally without breaking routes.
+- `src/utils/invoiceCalculator.ts` remains as non-authoritative UI preview.
