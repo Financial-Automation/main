@@ -1215,7 +1215,50 @@ const Inventory = () => {
         };
     };
 
-    const addPurchaseItem = () => {
+    const calculatePurchaseOnBackend = async (itemsList: PurchaseItem[]) => {
+        if (itemsList.length === 0) {
+            return { subtotal: 0, totalSgst: 0, totalCgst: 0, totalIgst: 0, totalTax: 0, total: 0 };
+        }
+        try {
+            const token = localStorage.getItem("token");
+            const res = await fetch(`${API_BASE_URL}/purchase-invoice/calculate`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${token}`,
+                },
+                body: JSON.stringify({
+                    items: itemsList.map(i => ({
+                        quantity: i.quantity,
+                        unitPrice: i.pricePerUnit,
+                        taxRate: i.taxPercent,
+                        taxMode: i.priceWithTax ? "inclusive" : "exclusive",
+                        discount: i.discountAmount,
+                        discountType: "fixed",
+                    })),
+                    placeOfSupply: purchaseInvoice.stateOfSupply,
+                    sellerState: BUSINESS_STATE,
+                    paidAmount: purchaseInvoice.paid || 0,
+                }),
+            });
+            if (res.ok) {
+                const data = await res.json();
+                return {
+                    subtotal: Number(data.subtotal || 0),
+                    totalSgst: Number(data.sgst || 0),
+                    totalCgst: Number(data.cgst || 0),
+                    totalIgst: Number(data.igst || 0),
+                    totalTax: Number(data.totalTax || 0),
+                    total: Number(data.grandTotal || 0),
+                };
+            }
+        } catch (err) {
+            console.error("Backend purchase calculation failed:", err);
+        }
+        return calculatePurchaseTotals(itemsList);
+    };
+
+    const addPurchaseItem = async () => {
         if (!purchaseNewItem.itemName || !purchaseNewItem.pricePerUnit) {
             toast.error("Please enter item name and price");
             return;
@@ -1251,7 +1294,7 @@ const Inventory = () => {
         };
 
         const updatedItems = [...purchaseInvoice.items, item];
-        const totals = calculatePurchaseTotals(updatedItems);
+        const totals = await calculatePurchaseOnBackend(updatedItems);
 
         setPurchaseInvoice(prev => ({
             ...prev,
@@ -1276,9 +1319,9 @@ const Inventory = () => {
         toast.success("Item added to purchase invoice");
     };
 
-    const removePurchaseItem = (itemId: string) => {
+    const removePurchaseItem = async (itemId: string) => {
         const updatedItems = purchaseInvoice.items.filter(i => i.id !== itemId);
-        const totals = calculatePurchaseTotals(updatedItems);
+        const totals = await calculatePurchaseOnBackend(updatedItems);
         setPurchaseInvoice(prev => ({
             ...prev,
             items: updatedItems,
