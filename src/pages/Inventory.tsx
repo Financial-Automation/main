@@ -1255,7 +1255,7 @@ const Inventory = () => {
         } catch (err) {
             console.error("Backend purchase calculation failed:", err);
         }
-        return calculatePurchaseTotals(itemsList);
+        return { subtotal: 0, totalSgst: 0, totalCgst: 0, totalIgst: 0, totalTax: 0, total: 0 };
     };
 
     const addPurchaseItem = async () => {
