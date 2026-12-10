@@ -239,8 +239,8 @@ export const checkSubscription = async (req, res, next) => {
     return res.status(401).json({ message: "User not authenticated." });
   }
 
-  // Admin users bypass subscription check
-  if (req.user.role === "admin") {
+  // Admin and Owner users bypass subscription check
+  if (req.user.role === "admin" || isOwnerUser(req.user)) {
     return next();
   }
 
