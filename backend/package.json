@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node server.js",
+    "seed:owner": "node scripts/seedDevOwner.js",
     "dev": "nodemon server.js",
     "test": "node --test --test-concurrency=1 test/*.test.js"
   },

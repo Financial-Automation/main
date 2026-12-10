@@ -5,7 +5,7 @@ const userSchema = new mongoose.Schema({
   password: { type: String, required: true },
   storePassword: { type: String },
   name: { type: String },
-  role: { type: String, enum: ["admin", "instore"], default: "admin" },
+  role: { type: String, enum: ["admin", "instore", "owner"], default: "admin" },
   subscriptionStatus: { type: String, enum: ["pending", "active", "expired"], default: "pending" },
   subscriptionPlan: { type: String, enum: ["trial", "monthly", "annual", "lifetime"], default: "monthly" },
   subscriptionAmount: { type: Number },

@@ -495,3 +495,30 @@ export const checkPlanLimit = async (userId, userRole, resourceType) => {
     return { allowed: true }; // Allow fallback on internal error so we don't break operation
   }
 };
+
+/**
+ * Checks whether a user object represents the software owner.
+ * Supports both `role === "owner"` in DB and optional `OWNER_EMAIL` env var.
+ */
+export const isOwnerUser = (user) => {
+  if (!user) return false;
+  if (user.role === "owner") return true;
+  const ownerEmail = process.env.OWNER_EMAIL;
+  if (ownerEmail && user.email && user.email.toLowerCase() === ownerEmail.trim().toLowerCase()) {
+    return true;
+  }
+  return false;
+};
+
+/**
+ * Middleware: restricts route access strictly to the authenticated software owner.
+ */
+export const requireOwner = (req, res, next) => {
+  if (!req.user) {
+    return res.status(401).json({ error: "Authentication required" });
+  }
+  if (!isOwnerUser(req.user)) {
+    return res.status(403).json({ error: "Forbidden: Owner access only" });
+  }
+  return next();
+};

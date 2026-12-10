@@ -8,6 +8,8 @@ import { Loader2 } from "lucide-react";
 import Index from "./pages/Index";
 import Auth from "./pages/Auth";
 import Dashboard from "./pages/Dashboard";
+import AnalyticsDashboard from "./features/analytics/pages/AnalyticsDashboard";
+import { RouteTracker } from "./features/analytics/components/RouteTracker";
 import ProfileSettings from "./pages/ProfileSettings";
 import Payroll from "./pages/Payroll";
 import TaxGST from "./pages/TaxGST";
@@ -70,6 +72,7 @@ const App = () => {
           <Toaster />
           <Sonner />
         <BrowserRouter>
+          <RouteTracker />
           <Routes>
             <Route path="/" element={<RootRoute />} />
             <Route path="/product" element={<ProductPage />} />
@@ -86,6 +89,10 @@ const App = () => {
             <Route
               path="/dashboard"
               element={isMaintenanceMode ? <ServerIssues /> : <Dashboard />}
+            />
+            <Route
+              path="/analytics"
+              element={isMaintenanceMode ? <ServerIssues /> : <AnalyticsDashboard />}
             />
 
             <Route

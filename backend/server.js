@@ -106,6 +106,7 @@ import bookkeepingRoutes from "./routes/bookkeepingRoutes.js";
 import inventoryRoutes from "./routes/inventoryRoutes.js";
 import bankReconciliationRoutes from "./routes/bankReconciliationRoutes.js";
 import fraudDetectionRoutes from "./routes/fraudDetectionRoutes.js";
+import analyticsRoutes from "./routes/analyticsRoutes.js";
 import invoiceRoutes from "./routes/invoiceRoutes.js";
 import invoiceSummaryRoutes from "./routes/invoiceSummaryRoutes.js";
 import aiRoutes from "./routes/aiRoutes.js";
@@ -1486,6 +1487,7 @@ app.use("/api/bookkeeping", authenticateUser, checkSubscription, checkModuleAcce
 app.use("/api/inventory", authenticateUser, checkSubscription, checkModuleAccess("inventory"), inventoryRoutes);
 app.use("/api/bank-reconciliation", authenticateUser, checkSubscription, checkModuleAccess("bank-reconciliation"), bankReconciliationRoutes);
 app.use("/api/fraud-detection", authenticateUser, checkSubscription, checkModuleAccess("fraud-detection"), fraudDetectionRoutes);
+app.use("/api/analytics", analyticsRoutes);
 app.use("/api/invoice", authenticateUser, checkSubscription, checkModuleAccess("invoice"), invoiceRoutes);
 app.use("/api/invoice-summary", authenticateUser, checkSubscription, checkModuleAccess("invoice"), invoiceSummaryRoutes);
 app.use("/api/ai", authenticateUser, checkSubscription, aiRoutes);
