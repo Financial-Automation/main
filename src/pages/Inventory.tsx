@@ -2209,12 +2209,12 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
     };
 
     return (
-        <div className="liquid-page module-ink min-h-screen overflow-hidden text-slate-950">
+        <div className="liquid-page min-h-screen overflow-hidden text-slate-950">
             <div className="liquid-backdrop fixed inset-0 pointer-events-none" />
 
             {/* Header */}
             <header className="sticky top-0 z-20 border-b border-white/40 bg-white/24 backdrop-blur-2xl">
-                <div className="mx-auto max-w-7xl px-6 py-6">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
                     <div className="flex gap-2">
                         <Button
                             variant="ghost"
@@ -2227,9 +2227,9 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                         <Button
                             variant="ghost"
                             onClick={() => navigate("/inventory/purchase-templates")}
-                            className="mb-4 rounded-full border border-white/60 bg-white/45 text-slate-700 hover:bg-white/70 hover:text-slate-950 flex items-center gap-1.5 font-semibold"
+                            className="mb-4 rounded-full border border-white/60 bg-white/45 text-slate-700 hover:bg-white/70 hover:text-slate-950 flex items-center gap-1.5"
                         >
-                            <Layout className="h-4 w-4 text-amber-600" />
+                            <Layout className="h-4 w-4 text-indigo-600" />
                             Purchase Invoice Templates
                         </Button>
                     </div>
@@ -2248,64 +2248,92 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
             </header>
 
             {/* Main Content */}
-            <main className="relative z-10 mx-auto max-w-7xl px-6 py-12">
+            <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 relative z-10">
                 <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-8">
-                    <TabsList className="grid w-full grid-cols-4 rounded-[24px] border border-white/55 bg-white/42 p-1 shadow-[0_16px_42px_rgba(15,23,42,0.08)] backdrop-blur-2xl">
-                        <TabsTrigger value="items" className="rounded-[18px] text-slate-600 data-[state=active]:bg-slate-950 data-[state=active]:text-white">
-                            <Archive className="h-4 w-4 mr-2" /> Items
-                        </TabsTrigger>
-                        <TabsTrigger value="add" className="rounded-[18px] text-slate-600 data-[state=active]:bg-slate-950 data-[state=active]:text-white">
-                            <Plus className="h-4 w-4 mr-2" /> Add Item
-                        </TabsTrigger>
-                        <TabsTrigger value="purchase" className="rounded-[18px] text-slate-600 data-[state=active]:bg-slate-950 data-[state=active]:text-white">
-                            <ShoppingCart className="h-4 w-4 mr-2" /> Purchase
-                        </TabsTrigger>
-                        <TabsTrigger value="voice" className="rounded-[18px] text-slate-600 data-[state=active]:bg-slate-950 data-[state=active]:text-white">
-                            <Mic className="h-4 w-4 mr-2" /> Voice
-                        </TabsTrigger>
-                    </TabsList>
+                    {/* Tabs Navigation — exact match with Invoice Automation */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-8">
+                        {[
+                            { id: "items", label: "Items", icon: Archive, desc: "Stock & sales history" },
+                            { id: "add", label: "Add Item", icon: Plus, desc: "Register new stock" },
+                            { id: "purchase", label: "Purchase", icon: ShoppingCart, desc: "Record purchase bill" },
+                            { id: "voice", label: "Voice", icon: Mic, desc: "Dictate stock entry" },
+                        ].map(({ id, label, icon: Icon, desc }) => (
+                            <button
+                                key={id}
+                                type="button"
+                                onClick={() => setActiveTab(id)}
+                                className={`flex items-center justify-between p-4 md:p-6 rounded-[24px] border transition-all duration-300 ${
+                                    activeTab === id
+                                        ? "bg-slate-950 text-white border-slate-950 shadow-lg"
+                                        : "bg-white/42 border-white/55 text-slate-700 hover:bg-white/70 hover:text-slate-950"
+                                }`}
+                            >
+                                <div className="flex items-center gap-3">
+                                    <div className={`p-2 md:p-3 rounded-[16px] ${activeTab === id ? "bg-white/10" : "bg-slate-100"}`}>
+                                        <Icon className={`h-5 w-5 md:h-6 md:w-6 ${activeTab === id ? "text-white" : "text-slate-900"}`} />
+                                    </div>
+                                    <div className="text-left">
+                                        <h3 className="text-sm md:text-xl font-bold">{label}</h3>
+                                        <p className={`text-xs ${activeTab === id ? "text-white/70" : "text-slate-500"} hidden md:block`}>{desc}</p>
+                                    </div>
+                                </div>
+                            </button>
+                        ))}
+                    </div>
 
                     <TabsContent value="items">
-                        <div className="flex space-x-2 mb-6 bg-white/5 p-1 rounded-xl w-fit">
-                            <button
-                                onClick={() => setActiveSubTab("instock")}
-                                className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${activeSubTab === "instock" ? "bg-violet-600 text-white shadow-lg" : "text-violet-300 hover:bg-white/5"
-                                    }`}
-                            >
-                                <Package className="h-4 w-4 inline-block mr-2" />
-                                In Stock
-                            </button>
-                            <button
-                                onClick={() => setActiveSubTab("sold")}
-                                className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${activeSubTab === "sold" ? "bg-violet-600 text-white shadow-lg" : "text-violet-300 hover:bg-white/5"
-                                    }`}
-                            >
-                                <ShoppingCart className="h-4 w-4 inline-block mr-2" />
-                                Sales History
-                            </button>
-                        </div>
-
-                        <Card className="backdrop-blur-2xl bg-white/10 border border-violet-400/20 rounded-3xl">
-                            <CardHeader>
-                                <div className="flex justify-between items-center">
-                                    <div>
-                                        <CardTitle className="text-2xl font-bold text-violet-100">
-                                            {activeSubTab === "instock" ? "Inventory Items" : "Sales History"}
-                                        </CardTitle>
-                                        <CardDescription className="text-violet-300/70">
-                                            {activeSubTab === "instock"
-                                                ? `${items.filter(item => item.quantity > 0).length} items in stock`
-                                                : `${sales.length} sales transactions record`}
-                                        </CardDescription>
+                        <Card className="liquid-panel overflow-hidden rounded-[36px] border-white/55 p-8 shadow-sm">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                                <div>
+                                    <h2 className="text-2xl font-semibold tracking-tight text-slate-950 flex items-center gap-3">
+                                        {activeSubTab === "instock" ? (
+                                            <Package className="h-6 w-6 text-slate-900" />
+                                        ) : (
+                                            <ShoppingCart className="h-6 w-6 text-slate-900" />
+                                        )}
+                                        {activeSubTab === "instock" ? "Inventory Items" : "Sales History"}
+                                    </h2>
+                                    <p className="text-slate-500 mt-1">
+                                        {activeSubTab === "instock"
+                                            ? `${items.filter(item => item.quantity > 0).length} items in stock`
+                                            : `${sales.length} sales transactions recorded`}
+                                    </p>
+                                </div>
+                                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                                    <div className="flex gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setActiveSubTab("instock")}
+                                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                                                activeSubTab === "instock"
+                                                    ? "bg-slate-900 text-white shadow-sm"
+                                                    : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+                                            }`}
+                                        >
+                                            <Package className="h-3.5 w-3.5 inline-block mr-1.5" />
+                                            In Stock
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setActiveSubTab("sold")}
+                                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                                                activeSubTab === "sold"
+                                                    ? "bg-slate-900 text-white shadow-sm"
+                                                    : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+                                            }`}
+                                        >
+                                            <ShoppingCart className="h-3.5 w-3.5 inline-block mr-1.5" />
+                                            Sales History
+                                        </button>
                                     </div>
                                     <div className="flex items-center gap-2">
                                         <div className="relative">
-                                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-violet-300" />
+                                            <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
                                             <Input
                                                 placeholder="Search..."
                                                 value={searchTerm}
                                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                                className="pl-10 bg-white/5 border-violet-400/30 text-violet-100 placeholder:text-violet-300/40 w-64"
+                                                className="pl-11 h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 w-full sm:w-64"
                                             />
                                         </div>
                                         <VoiceButton
@@ -2314,256 +2342,250 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                         />
                                         <Button
                                             onClick={activeSubTab === "instock" ? exportInventoryItemsToCSV : exportSalesHistoryToCSV}
-                                            className="h-10 px-4 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold flex items-center gap-2 shadow-sm transition-all"
+                                            className="h-10 px-4 rounded-xl bg-slate-950 hover:bg-slate-800 text-white font-semibold flex items-center gap-2 shadow-sm transition-all"
                                         >
                                             <Download className="h-4 w-4" />
                                             Export CSV
                                         </Button>
                                     </div>
                                 </div>
-                            </CardHeader>
-                            <CardContent>
-                                <div className="space-y-4">
-                                    {loading ? (
-                                        <p className="text-center text-violet-300 py-12">
-                                            <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4" />
-                                            Loading data...
-                                        </p>
-                                    ) : activeSubTab === "instock" ? (
-                                        // IN STOCK LIST
-                                        filteredItems.length > 0 ? (
-                                            filteredItems.map((item) => (
-                                                <div key={item._id} className="p-4 backdrop-blur-xl bg-white/5 border border-violet-400/10 rounded-2xl hover:bg-white/10 transition-all flex justify-between items-center group">
-                                                    <div>
-                                                        <div className="flex items-center gap-3">
-                                                            <h3 className="text-lg font-semibold text-violet-100">{item.itemName}</h3>
-                                                            <Badge variant="outline" className="border-violet-400/30 text-violet-300">{item.category}</Badge>
-                                                        </div>
-                                                        <p className="text-violet-300/60 text-sm">SKU: {item.sku}{item.hsnCode ? ` | HSN: ${item.hsnCode}` : ''}</p>
-                                                    </div>
-                                                    <div className="flex items-center gap-6">
-                                                        <div className="text-right">
-                                                            <p className="text-violet-100 font-bold text-lg">₹{item.price}</p>
-                                                            <p className="text-violet-300/60 text-sm">Qty: {item.quantity} {item.unit || 'Pcs'}</p>
-                                                        </div>
-                                                        <div className="flex items-center gap-2">
-                                                            {/* <Button
-                                                                variant="secondary"
-                                                                size="sm"
-                                                                onClick={() => handleSellClick(item)}
-                                                                className="bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30"
-                                                            >
-                                                                <ShoppingCart className="h-4 w-4 mr-2" /> Sell
-                                                            </Button> */}
-                                                            <Button variant="ghost" size="sm" onClick={() => deleteItem(item._id!)} className="text-red-300 hover:text-red-100 hover:bg-red-500/20">
-                                                                <Trash2 className="h-4 w-4" />
-                                                            </Button>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            ))
-                                        ) : (
-                                            <div className="text-center py-12 text-violet-300/60">No items found matching your search.</div>
-                                        )
-                                    ) : (
-                                        // SALES HISTORY LIST
-                                        filteredSales.length > 0 ? (
-                                            filteredSales.map((sale) => (
-                                                <div key={sale._id} className="p-4 backdrop-blur-xl bg-white/5 border border-violet-400/10 rounded-2xl hover:bg-white/10 transition-all grid grid-cols-12 gap-4 items-center">
-                                                    <div className="col-span-4">
-                                                        <div className="flex items-center gap-2">
-                                                            <h3 className="text-lg font-semibold text-violet-100">{sale.itemName}</h3>
-                                                            <Badge className="bg-emerald-500/20 text-emerald-300 border-none">Sold</Badge>
-                                                            {(sale as any).invoiceNumber && (
-                                                                <Badge variant="outline" className="border-indigo-400/30 text-indigo-600 text-xs">
-                                                                    {(sale as any).invoiceNumber}
-                                                                </Badge>
-                                                            )}
-                                                        </div>
-                                                        <p className="text-violet-300/60 text-sm">SKU: {sale.sku} • {new Date(sale.saleDate).toLocaleDateString()}</p>
-                                                        {sale.stateOfSupply && (
-                                                            <div className="flex items-center gap-1 mt-1">
-                                                                <Shield className="h-3 w-3 text-violet-400/50" />
-                                                                <span className="text-[10px] uppercase tracking-wider text-violet-400/50 font-bold">Supply: {sale.stateOfSupply}</span>
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                    <div className="col-span-2 text-right border-r border-violet-400/10 pr-4">
-                                                        <p className="text-violet-300/60 text-xs uppercase">Quantity</p>
-                                                        <p className="text-violet-100 font-medium">{sale.quantitySold} x ₹{sale.unitPrice}</p>
-                                                    </div>
-                                                    <div className="col-span-2 text-right border-r border-violet-400/10 pr-4">
-                                                        <p className="text-violet-300/60 text-xs uppercase">Subtotal</p>
-                                                        <p className="text-violet-100 font-medium">₹{sale.subtotal.toFixed(2)}</p>
-                                                    </div>
-                                                    <div className="col-span-2 text-right border-r border-violet-400/10 pr-4">
-                                                        <p className="text-violet-300/60 text-xs uppercase">Tax Breakdown</p>
-                                                        <div className="text-violet-100 text-xs space-y-0.5">
-                                                            {sale.sgstRate > 0 && <p>SGST ({sale.sgstRate}%): ₹{sale.sgstAmount.toFixed(2)}</p>}
-                                                            {sale.cgstRate > 0 && <p>CGST ({sale.cgstRate}%): ₹{sale.cgstAmount.toFixed(2)}</p>}
-                                                            {sale.igstRate > 0 && <p>IGST ({sale.igstRate}%): ₹{sale.igstAmount.toFixed(2)}</p>}
-                                                            {sale.gstRate > 0 && !(sale.sgstRate || sale.cgstRate || sale.igstRate) && (
-                                                                <p>GST ({sale.gstRate}%): ₹{sale.gstAmount.toFixed(2)}</p>
-                                                            )}
-                                                            {sale.gstRate === 0 && <p className="text-violet-400/40 italic">No Tax</p>}
-                                                        </div>
-                                                    </div>
-                                                    <div className="col-span-2 text-right">
-                                                        <p className="text-violet-300/60 text-xs uppercase">Grand Total</p>
-                                                        <p className="text-emerald-400 font-bold text-lg">₹{sale.grandTotal.toFixed(2)}</p>
-                                                    </div>
-                                                </div>
-                                            ))
-                                        ) : (
-                                            <div className="text-center py-12 text-violet-300/60">No sales history found.</div>
-                                        )
-                                    )}
-                                </div>
+                            </div>
 
-                                <Dialog open={isSellDialogOpen} onOpenChange={setIsSellDialogOpen}>
-                                    <DialogContent className="bg-slate-900 border-violet-400/20 text-white">
-                                        <DialogHeader>
-                                            <DialogTitle>Sell Item: {selectedItem?.itemName}</DialogTitle>
-                                            <DialogDescription className="text-violet-300">
-                                                Confirm sale details.
-                                            </DialogDescription>
-                                        </DialogHeader>
-                                        <div className="space-y-4 py-4">
-                                            <div className="space-y-2">
-                                                <Label>Quantity Sold</Label>
-                                                <ZeroClearInput
-                                                    value={sellQuantity}
-                                                    onChangeValue={(val) => setSellQuantity(val)}
-                                                    allowDecimals={false}
-                                                    min={1}
-                                                    max={selectedItem?.quantity}
-                                                    defaultZeroValue="1"
-                                                    className="bg-white/5 border-violet-400/30 text-white"
-                                                    placeholder="1"
-                                                />
-                                                <div className="space-y-2">
-                                                    <Label>State of Supply</Label>
-                                                    <Select value={sellStateOfSupply} onValueChange={setSellStateOfSupply}>
-                                                        <SelectTrigger className="bg-white/5 border-violet-400/30 text-white">
-                                                            <SelectValue placeholder="Select State" />
-                                                        </SelectTrigger>
-                                                        <SelectContent className="bg-slate-900 border-violet-400/20 text-white max-h-[300px]">
-                                                            {INDIAN_STATES.map(state => (
-                                                                <SelectItem key={state} value={state}>{state}</SelectItem>
-                                                            ))}
-                                                        </SelectContent>
-                                                    </Select>
+                            <div className="space-y-4">
+                                {loading ? (
+                                    <div className="text-center text-slate-500 py-12">
+                                        <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4 text-slate-900" />
+                                        Loading data...
+                                    </div>
+                                ) : activeSubTab === "instock" ? (
+                                    filteredItems.length > 0 ? (
+                                        filteredItems.map((item) => (
+                                            <div key={item._id} className="p-5 bg-white/80 border border-slate-200 rounded-[24px] hover:bg-white hover:border-slate-300 transition-all flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 shadow-sm">
+                                                <div>
+                                                    <div className="flex items-center gap-3">
+                                                        <h3 className="text-lg font-semibold text-slate-950">{item.itemName}</h3>
+                                                        <Badge variant="outline" className="border-slate-200 bg-slate-100 text-slate-700">{item.category}</Badge>
+                                                    </div>
+                                                    <p className="text-slate-500 text-sm mt-0.5">SKU: {item.sku}{item.hsnCode ? ` | HSN: ${item.hsnCode}` : ''}</p>
                                                 </div>
-                                                <p className="text-xs text-violet-400">Stock: {selectedItem?.quantity}</p>
+                                                <div className="flex items-center justify-between sm:justify-end gap-6">
+                                                    <div className="text-left sm:text-right">
+                                                        <p className="text-slate-950 font-bold text-lg">₹{item.price}</p>
+                                                        <p className="text-slate-500 text-sm">Qty: {item.quantity} {item.unit || 'Pcs'}</p>
+                                                    </div>
+                                                    <div className="flex items-center gap-2">
+                                                        <Button
+                                                            variant="outline"
+                                                            size="sm"
+                                                            onClick={() => deleteItem(item._id!)}
+                                                            className="rounded-xl border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 hover:text-rose-700"
+                                                        >
+                                                            <Trash2 className="h-4 w-4" />
+                                                        </Button>
+                                                    </div>
+                                                </div>
                                             </div>
-
-                                            {/* Preview Calculation */}
-                                            {(() => {
-                                                const qty = parseInt(sellQuantity) || 0;
-                                                const price = selectedItem?.price || 0;
-                                                const subtotal = qty * price;
-                                                const itemState = selectedItem?.stateOfSupply || "";
-                                                const sellState = sellStateOfSupply;
-                                                const isInterState = itemState && sellState && itemState !== sellState;
-
-                                                // Get the GST rate from item (prefer gstRate, fallback to combined old rates)
-                                                const itemGstRate = selectedItem?.gstRate || ((selectedItem?.sgst || 0) + (selectedItem?.cgst || 0) + (selectedItem?.igst || 0));
-
-                                                // Inter-state: IGST at item's GST rate, Intra-state: Split GST 50-50
-                                                const igstRate = isInterState ? itemGstRate : 0;
-                                                const sgstRate = isInterState ? 0 : itemGstRate / 2;
-                                                const cgstRate = isInterState ? 0 : itemGstRate / 2;
-
-                                                const igstAmount = (subtotal * igstRate) / 100;
-                                                const sgstAmount = (subtotal * sgstRate) / 100;
-                                                const cgstAmount = (subtotal * cgstRate) / 100;
-                                                const totalTax = igstAmount + sgstAmount + cgstAmount;
-                                                const grandTotal = subtotal + totalTax;
-
-                                                return (
-                                                    <div className="bg-white/5 p-4 rounded-lg space-y-2 text-sm">
-                                                        <div className="flex justify-between">
-                                                            <span className="text-violet-300">Subtotal ({sellQuantity} x ₹{price})</span>
-                                                            <span>₹{subtotal.toFixed(2)}</span>
-                                                        </div>
-
-                                                        {/* State comparison indicator */}
-                                                        {itemState && sellState && (
-                                                            <div className={`text-xs py-1 px-2 rounded ${isInterState ? 'bg-orange-500/20 text-orange-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
-                                                                {isInterState
-                                                                    ? `Inter-State Sale: ${itemState} → ${sellState} (IGST applies)`
-                                                                    : `Intra-State Sale: ${itemState} (SGST + CGST applies)`
-                                                                }
-                                                            </div>
-                                                        )}
-
-                                                        {/* SGST - Intra-state only */}
-                                                        {sgstRate > 0 && (
-                                                            <div className="flex justify-between text-violet-400/80">
-                                                                <span>SGST ({sgstRate.toFixed(1)}%)</span>
-                                                                <span>₹{sgstAmount.toFixed(2)}</span>
-                                                            </div>
-                                                        )}
-
-                                                        {/* CGST - Intra-state only */}
-                                                        {cgstRate > 0 && (
-                                                            <div className="flex justify-between text-violet-400/80">
-                                                                <span>CGST ({cgstRate.toFixed(1)}%)</span>
-                                                                <span>₹{cgstAmount.toFixed(2)}</span>
-                                                            </div>
-                                                        )}
-
-                                                        {/* IGST - Inter-state only */}
-                                                        {igstRate > 0 && (
-                                                            <div className="flex justify-between text-orange-400/80">
-                                                                <span>IGST ({igstRate}%)</span>
-                                                                <span>₹{igstAmount.toFixed(2)}</span>
-                                                            </div>
-                                                        )}
-
-                                                        {/* No tax case */}
-                                                        {itemGstRate === 0 && !isInterState && (
-                                                            <div className="flex justify-between text-violet-400/40 italic">
-                                                                <span>No Tax (0% GST)</span>
-                                                                <span>₹0.00</span>
-                                                            </div>
-                                                        )}
-
-                                                        <div className="border-t border-violet-400/20 pt-2 flex justify-between font-bold text-emerald-400">
-                                                            <span>Grand Total</span>
-                                                            <span>₹{grandTotal.toFixed(2)}</span>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })()}
+                                        ))
+                                    ) : (
+                                        <div className="text-center py-12 text-slate-500 bg-slate-50 rounded-[24px] border border-slate-200">
+                                            No items found matching your search.
                                         </div>
-                                        <DialogFooter>
-                                            <Button variant="outline" onClick={() => setIsSellDialogOpen(false)} className="border-violet-400/30 text-violet-300 hover:bg-white/5">Cancel</Button>
-                                            <Button onClick={submitSell} disabled={isSelling} className="bg-violet-600 hover:bg-violet-500">
-                                                {isSelling ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <ShoppingCart className="h-4 w-4 mr-2" />}
-                                                Confirm Sale
-                                            </Button>
-                                        </DialogFooter>
-                                    </DialogContent>
-                                </Dialog>
-                            </CardContent>
+                                    )
+                                ) : (
+                                    filteredSales.length > 0 ? (
+                                        filteredSales.map((sale) => (
+                                            <div key={sale._id} className="p-5 bg-white/80 border border-slate-200 rounded-[24px] hover:bg-white hover:border-slate-300 transition-all grid grid-cols-1 md:grid-cols-12 gap-4 items-center shadow-sm">
+                                                <div className="md:col-span-4">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <h3 className="text-lg font-semibold text-slate-950">{sale.itemName}</h3>
+                                                        <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200">Sold</Badge>
+                                                        {(sale as any).invoiceNumber && (
+                                                            <Badge variant="outline" className="border-indigo-200 bg-indigo-50 text-indigo-700 text-xs">
+                                                                {(sale as any).invoiceNumber}
+                                                            </Badge>
+                                                        )}
+                                                    </div>
+                                                    <p className="text-slate-500 text-sm mt-0.5">SKU: {sale.sku} • {new Date(sale.saleDate).toLocaleDateString()}</p>
+                                                    {sale.stateOfSupply && (
+                                                        <div className="flex items-center gap-1 mt-1">
+                                                            <Shield className="h-3 w-3 text-slate-400" />
+                                                            <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">Supply: {sale.stateOfSupply}</span>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <div className="md:col-span-2 text-left md:text-right md:border-r border-slate-200 md:pr-4">
+                                                    <p className="text-slate-500 text-xs uppercase font-medium">Quantity</p>
+                                                    <p className="text-slate-900 font-semibold">{sale.quantitySold} x ₹{sale.unitPrice}</p>
+                                                </div>
+                                                <div className="md:col-span-2 text-left md:text-right md:border-r border-slate-200 md:pr-4">
+                                                    <p className="text-slate-500 text-xs uppercase font-medium">Subtotal</p>
+                                                    <p className="text-slate-900 font-semibold">₹{sale.subtotal.toFixed(2)}</p>
+                                                </div>
+                                                <div className="md:col-span-2 text-left md:text-right md:border-r border-slate-200 md:pr-4">
+                                                    <p className="text-slate-500 text-xs uppercase font-medium">Tax Breakdown</p>
+                                                    <div className="text-slate-700 text-xs space-y-0.5">
+                                                        {sale.sgstRate > 0 && <p>SGST ({sale.sgstRate}%): ₹{sale.sgstAmount.toFixed(2)}</p>}
+                                                        {sale.cgstRate > 0 && <p>CGST ({sale.cgstRate}%): ₹{sale.cgstAmount.toFixed(2)}</p>}
+                                                        {sale.igstRate > 0 && <p>IGST ({sale.igstRate}%): ₹{sale.igstAmount.toFixed(2)}</p>}
+                                                        {sale.gstRate > 0 && !(sale.sgstRate || sale.cgstRate || sale.igstRate) && (
+                                                            <p>GST ({sale.gstRate}%): ₹{sale.gstAmount.toFixed(2)}</p>
+                                                        )}
+                                                        {sale.gstRate === 0 && <p className="text-slate-400 italic">No Tax</p>}
+                                                    </div>
+                                                </div>
+                                                <div className="md:col-span-2 text-left md:text-right">
+                                                    <p className="text-slate-500 text-xs uppercase font-medium">Grand Total</p>
+                                                    <p className="text-emerald-600 font-bold text-lg">₹{sale.grandTotal.toFixed(2)}</p>
+                                                </div>
+                                            </div>
+                                        ))
+                                    ) : (
+                                        <div className="text-center py-12 text-slate-500 bg-slate-50 rounded-[24px] border border-slate-200">
+                                            No sales history found.
+                                        </div>
+                                    )
+                                )}
+                            </div>
+
+                            <Dialog open={isSellDialogOpen} onOpenChange={setIsSellDialogOpen}>
+                                <DialogContent className="bg-white border border-slate-200 text-slate-950 rounded-[28px]">
+                                    <DialogHeader>
+                                        <DialogTitle className="text-slate-950">Sell Item: {selectedItem?.itemName}</DialogTitle>
+                                        <DialogDescription className="text-slate-500">
+                                            Confirm sale details.
+                                        </DialogDescription>
+                                    </DialogHeader>
+                                    <div className="space-y-4 py-4">
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">Quantity Sold</Label>
+                                            <ZeroClearInput
+                                                value={sellQuantity}
+                                                onChangeValue={(val) => setSellQuantity(val)}
+                                                allowDecimals={false}
+                                                min={1}
+                                                max={selectedItem?.quantity}
+                                                defaultZeroValue="1"
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900"
+                                                placeholder="1"
+                                            />
+                                            <div className="space-y-2 pt-2">
+                                                <Label className="text-slate-800 text-sm font-semibold">State of Supply</Label>
+                                                <Select value={sellStateOfSupply} onValueChange={setSellStateOfSupply}>
+                                                    <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900">
+                                                        <SelectValue placeholder="Select State" />
+                                                    </SelectTrigger>
+                                                    <SelectContent className="bg-white border border-slate-200 text-slate-900 max-h-[300px]">
+                                                        {INDIAN_STATES.map(state => (
+                                                            <SelectItem key={state} value={state}>{state}</SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                            <p className="text-xs text-slate-500">Stock: {selectedItem?.quantity}</p>
+                                        </div>
+
+                                        {/* Preview Calculation */}
+                                        {(() => {
+                                            const qty = parseInt(sellQuantity) || 0;
+                                            const price = selectedItem?.price || 0;
+                                            const subtotal = qty * price;
+                                            const itemState = selectedItem?.stateOfSupply || "";
+                                            const sellState = sellStateOfSupply;
+                                            const isInterState = itemState && sellState && itemState !== sellState;
+
+                                            const itemGstRate = selectedItem?.gstRate || ((selectedItem?.sgst || 0) + (selectedItem?.cgst || 0) + (selectedItem?.igst || 0));
+
+                                            const igstRate = isInterState ? itemGstRate : 0;
+                                            const sgstRate = isInterState ? 0 : itemGstRate / 2;
+                                            const cgstRate = isInterState ? 0 : itemGstRate / 2;
+
+                                            const igstAmount = (subtotal * igstRate) / 100;
+                                            const sgstAmount = (subtotal * sgstRate) / 100;
+                                            const cgstAmount = (subtotal * cgstRate) / 100;
+                                            const totalTax = igstAmount + sgstAmount + cgstAmount;
+                                            const grandTotal = subtotal + totalTax;
+
+                                            return (
+                                                <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-2 text-sm">
+                                                    <div className="flex justify-between">
+                                                        <span className="text-slate-600">Subtotal ({sellQuantity} x ₹{price})</span>
+                                                        <span className="font-semibold text-slate-900">₹{subtotal.toFixed(2)}</span>
+                                                    </div>
+
+                                                    {itemState && sellState && (
+                                                        <div className={`text-xs py-1 px-2 rounded ${isInterState ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>
+                                                            {isInterState
+                                                                ? `Inter-State Sale: ${itemState} → ${sellState} (IGST applies)`
+                                                                : `Intra-State Sale: ${itemState} (SGST + CGST applies)`
+                                                            }
+                                                        </div>
+                                                    )}
+
+                                                    {sgstRate > 0 && (
+                                                        <div className="flex justify-between text-slate-600">
+                                                            <span>SGST ({sgstRate.toFixed(1)}%)</span>
+                                                            <span>₹{sgstAmount.toFixed(2)}</span>
+                                                        </div>
+                                                    )}
+
+                                                    {cgstRate > 0 && (
+                                                        <div className="flex justify-between text-slate-600">
+                                                            <span>CGST ({cgstRate.toFixed(1)}%)</span>
+                                                            <span>₹{cgstAmount.toFixed(2)}</span>
+                                                        </div>
+                                                    )}
+
+                                                    {igstRate > 0 && (
+                                                        <div className="flex justify-between text-amber-700">
+                                                            <span>IGST ({igstRate}%)</span>
+                                                            <span>₹{igstAmount.toFixed(2)}</span>
+                                                        </div>
+                                                    )}
+
+                                                    {itemGstRate === 0 && !isInterState && (
+                                                        <div className="flex justify-between text-slate-400 italic">
+                                                            <span>No Tax (0% GST)</span>
+                                                            <span>₹0.00</span>
+                                                        </div>
+                                                    )}
+
+                                                    <div className="border-t border-slate-200 pt-2 flex justify-between font-bold text-emerald-700">
+                                                        <span>Grand Total</span>
+                                                        <span>₹{grandTotal.toFixed(2)}</span>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })()}
+                                    </div>
+                                    <DialogFooter>
+                                        <Button variant="outline" onClick={() => setIsSellDialogOpen(false)} className="rounded-full border-slate-200 text-slate-700 hover:bg-slate-100">Cancel</Button>
+                                        <Button onClick={submitSell} disabled={isSelling} className="rounded-full bg-slate-950 hover:bg-slate-800 text-white">
+                                            {isSelling ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <ShoppingCart className="h-4 w-4 mr-2" />}
+                                            Confirm Sale
+                                        </Button>
+                                    </DialogFooter>
+                                </DialogContent>
+                            </Dialog>
                         </Card>
                     </TabsContent>
 
                     <TabsContent value="add">
-                        <Card className="backdrop-blur-2xl bg-white/10 border border-violet-400/20 rounded-3xl">
-                            <CardHeader>
-                                <CardTitle className="text-2xl font-bold text-violet-100">Add New Item</CardTitle>
-                                <CardDescription className="text-violet-300/70">Add a new item to your inventory</CardDescription>
-                            </CardHeader>
-                            <CardContent className="space-y-6">
-                                <div className="space-y-3">
-                                    <Label className="text-violet-100">Item Name</Label>
+                        <Card className="liquid-panel overflow-hidden rounded-[36px] border-white/55 p-8 shadow-sm">
+                            <div className="mb-6">
+                                <h2 className="text-2xl font-semibold tracking-tight text-slate-950 flex items-center gap-3">
+                                    <Plus className="h-6 w-6 text-slate-900" />
+                                    Add New Item
+                                </h2>
+                                <p className="text-slate-500 mt-1">Add a new item to your inventory</p>
+                            </div>
+                            <div className="space-y-6">
+                                <div className="space-y-2">
+                                    <Label className="text-slate-800 text-sm font-semibold">Item Name</Label>
                                     <div className="flex items-center gap-2">
                                         <Input
                                             value={formData.itemName}
                                             onChange={(e) => handleInputChange("itemName", e.target.value)}
-                                            className="bg-white/5 border-violet-400/30 text-violet-100"
+                                            className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-350"
                                             placeholder="e.g. Office Chair"
                                         />
                                         <VoiceButton
@@ -2572,14 +2594,14 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                         />
                                     </div>
                                 </div>
-                                <div className="grid grid-cols-2 gap-6">
-                                    <div className="space-y-3">
-                                        <Label className="text-violet-100">SKU</Label>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                    <div className="space-y-2">
+                                        <Label className="text-slate-800 text-sm font-semibold">SKU</Label>
                                         <div className="flex items-center gap-2">
                                             <Input
                                                 value={formData.sku}
                                                 onChange={(e) => handleInputChange("sku", e.target.value)}
-                                                className="bg-white/5 border-violet-400/30 text-violet-100"
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-350"
                                                 placeholder="e.g. FURN-001"
                                             />
                                             <VoiceButton
@@ -2588,38 +2610,38 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                             />
                                         </div>
                                     </div>
-                                    <div className="space-y-3">
-                                        <Label className="text-violet-100">HSN Code</Label>
+                                    <div className="space-y-2">
+                                        <Label className="text-slate-800 text-sm font-semibold">HSN Code</Label>
                                         <Input
                                             value={formData.hsnCode}
                                             onChange={(e) => handleInputChange("hsnCode", e.target.value)}
-                                            className="bg-white/5 border-violet-400/30 text-violet-100"
+                                            className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-350"
                                             placeholder="e.g. 9403"
                                         />
                                     </div>
                                 </div>
-                                <div className="grid grid-cols-2 gap-6">
-                                    <div className="space-y-3">
-                                        <Label className="text-violet-100">Unit</Label>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                    <div className="space-y-2">
+                                        <Label className="text-slate-800 text-sm font-semibold">Unit</Label>
                                         <Select value={formData.unit} onValueChange={(val) => handleInputChange("unit", val)}>
-                                            <SelectTrigger className="bg-white/5 border-violet-400/30 text-violet-100 h-10">
+                                            <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900">
                                                 <SelectValue placeholder="Select Unit" />
                                             </SelectTrigger>
-                                            <SelectContent className="bg-slate-900 border-violet-400/20 text-white">
+                                            <SelectContent className="bg-white border border-slate-200 text-slate-900">
                                                 {UNITS.map(unit => (
                                                     <SelectItem key={unit} value={unit}>{unit}</SelectItem>
                                                 ))}
                                             </SelectContent>
                                         </Select>
                                     </div>
-                                    <div className="space-y-3">
+                                    <div className="space-y-2">
                                         <div className="flex justify-between items-center">
-                                            <Label className="text-violet-100">Category</Label>
+                                            <Label className="text-slate-800 text-sm font-semibold">Category</Label>
                                             <Button
                                                 variant="ghost"
                                                 size="sm"
                                                 onClick={() => setIsAddingCategory(!isAddingCategory)}
-                                                className="h-6 text-violet-400 hover:text-violet-200"
+                                                className="h-6 text-indigo-600 hover:text-indigo-700 font-semibold"
                                             >
                                                 {isAddingCategory ? "Cancel" : "+ Add New"}
                                             </Button>
@@ -2631,28 +2653,28 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                     value={newCategoryName}
                                                     onChange={(e) => setNewCategoryName(e.target.value)}
                                                     placeholder="Category name"
-                                                    className="bg-white/5 border-violet-400/30 text-violet-100 h-10"
+                                                    className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900"
                                                 />
                                                 <Button
                                                     onClick={handleAddCategory}
                                                     disabled={isSavingCategory || !newCategoryName.trim()}
-                                                    className="bg-violet-600 hover:bg-violet-500 h-10 px-3"
+                                                    className="bg-slate-950 hover:bg-slate-800 text-white h-10 px-4 rounded-[14px]"
                                                 >
                                                     {isSavingCategory ? <Loader2 className="h-4 w-4 animate-spin" /> : "Add"}
                                                 </Button>
                                             </div>
                                         ) : (
                                             <Select value={formData.category} onValueChange={(val) => handleInputChange("category", val)}>
-                                                <SelectTrigger className="bg-white/5 border-violet-400/30 text-violet-100 h-10">
+                                                <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900">
                                                     <SelectValue placeholder="Select Category" />
                                                 </SelectTrigger>
-                                                <SelectContent className="bg-slate-900 border-violet-400/20 text-white">
+                                                <SelectContent className="bg-white border border-slate-200 text-slate-900">
                                                     <SelectItem value="General">General</SelectItem>
                                                     <SelectItem value="Electronics">Electronics</SelectItem>
                                                     <SelectItem value="Furniture">Furniture</SelectItem>
                                                     <SelectItem value="Stationery">Stationery</SelectItem>
                                                     {customCategories.map(cat => (
-                                                        <div key={cat._id} className="flex items-center justify-between px-2 hover:bg-white/10 transition-colors">
+                                                        <div key={cat._id} className="flex items-center justify-between px-2 hover:bg-slate-50 transition-colors">
                                                             <SelectItem value={cat.name} className="flex-1">{cat.name}</SelectItem>
                                                             <Button
                                                                 variant="ghost"
@@ -2662,7 +2684,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                     e.stopPropagation();
                                                                     handleDeleteCategory(cat._id);
                                                                 }}
-                                                                className="h-6 w-6 text-red-400 hover:text-red-300 hover:bg-red-500/20"
+                                                                className="h-6 w-6 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
                                                             >
                                                                 <Trash2 className="h-3 w-3" />
                                                             </Button>
@@ -2673,16 +2695,16 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                         )}
                                     </div>
                                 </div>
-                                <div className="grid grid-cols-2 gap-6">
-                                    <div className="space-y-3">
-                                        <Label className="text-violet-100">Price (₹)</Label>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                    <div className="space-y-2">
+                                        <Label className="text-slate-800 text-sm font-semibold">Price (₹)</Label>
                                         <div className="flex items-center gap-2">
                                             <ZeroClearInput
                                                 value={formData.price}
                                                 onChangeValue={(val) => handleInputChange("price", val)}
                                                 allowDecimals={true}
                                                 defaultZeroValue="0"
-                                                className="bg-white/5 border-violet-400/30 text-violet-100"
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900"
                                                 placeholder="0.00"
                                             />
                                             <VoiceButton
@@ -2691,31 +2713,31 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                             />
                                         </div>
                                     </div>
-                                    <div className="space-y-3">
-                                        <Label className="text-violet-100">State of Supply</Label>
+                                    <div className="space-y-2">
+                                        <Label className="text-slate-800 text-sm font-semibold">State of Supply</Label>
                                         <Select
                                             value={formData.stateOfSupply}
                                             onValueChange={(val) => handleInputChange("stateOfSupply", val)}
                                         >
-                                            <SelectTrigger className="bg-white/5 border-violet-400/30 text-violet-100 h-10">
+                                            <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900">
                                                 <SelectValue placeholder="Select State" />
                                             </SelectTrigger>
-                                            <SelectContent className="bg-slate-900 border-violet-400/20 text-white max-h-[300px]">
+                                            <SelectContent className="bg-white border border-slate-200 text-slate-900 max-h-[300px]">
                                                 {INDIAN_STATES.map(state => (
                                                     <SelectItem key={state} value={state}>{state}</SelectItem>
                                                 ))}
                                             </SelectContent>
                                         </Select>
                                     </div>
-                                    <div className="space-y-3">
-                                        <Label className="text-violet-100">Quantity</Label>
+                                    <div className="space-y-2">
+                                        <Label className="text-slate-800 text-sm font-semibold">Quantity</Label>
                                         <div className="flex items-center gap-2">
                                             <ZeroClearInput
                                                 value={formData.quantity}
                                                 onChangeValue={(val) => handleInputChange("quantity", val)}
                                                 allowDecimals={false}
                                                 defaultZeroValue="0"
-                                                className="bg-white/5 border-violet-400/30 text-violet-100"
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900"
                                                 placeholder="0"
                                             />
                                             <VoiceButton
@@ -2727,404 +2749,377 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                 </div>
 
                                 {/* Tax Information Section */}
-                                <div className="space-y-4 pt-4 border-t border-violet-400/10">
-                                    <h3 className="text-lg font-bold text-violet-200 flex items-center gap-2">
-                                        <Shield className="h-4 w-4" /> GST Rate
+                                <div className="space-y-4 pt-4 border-t border-slate-200">
+                                    <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                                        <Shield className="h-4 w-4 text-slate-800" /> GST Rate
                                     </h3>
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                        <div className="space-y-3">
-                                            <Label className="text-violet-100">GST Slab (%)</Label>
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">GST Slab (%)</Label>
                                             <Select
                                                 value={formData.gstRate}
                                                 onValueChange={(val) => handleInputChange("gstRate", val)}
                                             >
-                                                <SelectTrigger className="bg-white/5 border-violet-400/30 text-violet-100 h-10">
+                                                <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900">
                                                     <SelectValue placeholder="Select GST Rate" />
                                                 </SelectTrigger>
-                                                <SelectContent className="bg-slate-900 border-violet-400/20 text-white">
+                                                <SelectContent className="bg-white border border-slate-200 text-slate-900">
                                                     {GST_SLABS.map(rate => (
                                                         <SelectItem key={rate} value={rate}>{rate}%</SelectItem>
                                                     ))}
                                                 </SelectContent>
                                             </Select>
                                         </div>
-                                        <div className="space-y-3">
-                                            <Label className="text-violet-100 opacity-60">Tax Split Preview</Label>
-                                            <div className="bg-white/5 border border-violet-400/20 rounded-lg p-3 text-sm">
-                                                <p className="text-violet-300/80">
-                                                    <span className="font-semibold text-violet-200">Intra-State:</span> SGST {(parseFloat(formData.gstRate) / 2).toFixed(1)}% + CGST {(parseFloat(formData.gstRate) / 2).toFixed(1)}%
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-600 text-sm font-semibold">Tax Split Preview</Label>
+                                            <div className="bg-slate-50 border border-slate-200 rounded-[14px] p-3 text-sm">
+                                                <p className="text-slate-700">
+                                                    <span className="font-semibold text-slate-900">Intra-State:</span> SGST {(parseFloat(formData.gstRate) / 2).toFixed(1)}% + CGST {(parseFloat(formData.gstRate) / 2).toFixed(1)}%
                                                 </p>
-                                                <p className="text-violet-300/80 mt-1">
-                                                    <span className="font-semibold text-violet-200">Inter-State:</span> IGST {formData.gstRate}%
+                                                <p className="text-slate-700 mt-1">
+                                                    <span className="font-semibold text-slate-900">Inter-State:</span> IGST {formData.gstRate}%
                                                 </p>
                                             </div>
                                         </div>
                                     </div>
                                 </div>
-                                <Button onClick={addItem} className="w-full bg-violet-600 hover:bg-violet-500 text-white font-bold h-12 rounded-xl mt-4">
+                                <Button onClick={addItem} className="w-full bg-slate-950 hover:bg-slate-800 text-white font-bold h-12 rounded-full mt-4 shadow-sm">
                                     Add Item
                                 </Button>
-                            </CardContent>
+                            </div>
                         </Card>
                     </TabsContent>
 
                     {/* Purchase Invoice Tab */}
                     <TabsContent value="purchase">
-                        <div className="grid grid-cols-3 gap-6">
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                             {/* Left Column - Form & Items (2 cols) */}
-                            <div className="col-span-2 space-y-6">
-                                {/* Supplier Details */}
-                                <Card className="backdrop-blur-2xl bg-white/10 border border-amber-400/20 rounded-3xl">
-                                    <CardHeader>
-                                        <CardTitle className="text-2xl font-bold text-amber-100 flex items-center gap-2">
-                                            <FileText className="h-6 w-6 text-amber-400" />
-                                            Purchase Invoice
-                                        </CardTitle>
-                                        <CardDescription className="text-amber-300/70">Enter supplier details and add items</CardDescription>
-                                    </CardHeader>
-                                    <CardContent className="space-y-4">
-                                        <div className="rounded-2xl border border-slate-200 p-4">
-                                            <div className="mb-4 flex items-center justify-between gap-3">
-                                                <div>
-                                                    <h3 className="text-lg font-bold text-slate-900">Buyer / Customer Details</h3>
-                                                    <p className="text-xs text-slate-500">Used in the Bill To section of the invoice copy</p>
-                                                </div>
-                                                <Select
-                                                    value={purchaseInvoice.customerType}
-                                                    onValueChange={(val: 'B2B' | 'B2C') => setPurchaseInvoice(prev => ({
-                                                        ...prev,
-                                                        customerType: val,
-                                                        customerGstin: val === 'B2C' ? '' : prev.customerGstin,
-                                                    }))}
-                                                >
-                                                    <SelectTrigger className="w-[120px] bg-white border border-slate-200 text-slate-900">
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent className="bg-white border border-slate-200 text-slate-900">
-                                                        <SelectItem value="B2B">B2B</SelectItem>
-                                                        <SelectItem value="B2C">B2C</SelectItem>
-                                                    </SelectContent>
-                                                </Select>
-                                            </div>
-                                            <div className="grid grid-cols-3 gap-4">
-                                                <div className="space-y-2 relative" ref={customerDropdownRef}>
-                                                    <div className="flex items-center justify-between">
-                                                        <Label className="text-slate-800 text-sm font-semibold">Customer Name *</Label>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                setIsCustomerDropdownOpen(false);
-                                                                setNewCustomerForm({
-                                                                    customerType: purchaseInvoice.customerType || "B2C",
-                                                                    name: purchaseInvoice.customerName || "",
-                                                                    phone: purchaseInvoice.customerPhone || "",
-                                                                    gstin: purchaseInvoice.customerGstin || "",
-                                                                });
-                                                                setIsAddCustomerOpen(true);
-                                                            }}
-                                                            className="text-xs text-indigo-700 hover:text-indigo-900 font-bold hover:underline bg-transparent border-0 p-0 shadow-none outline-none ring-0 focus:outline-none focus:ring-0 cursor-pointer"
-                                                            style={{ background: "transparent", border: "none", boxShadow: "none", padding: 0 }}
-                                                        >
-                                                            + Add Customer
-                                                        </button>
-                                                    </div>
-                                                    <Input
-                                                        value={purchaseInvoice.customerName}
-                                                        onChange={(e) => {
-                                                            setPurchaseInvoice(prev => ({ ...prev, customerName: e.target.value }));
-                                                            setIsCustomerDropdownOpen(true);
-                                                        }}
-                                                        onFocus={() => setIsCustomerDropdownOpen(true)}
-                                                        className="bg-white/5 border-amber-400/30 text-slate-900 placeholder:text-slate-400 focus:border-slate-400"
-                                                        placeholder="Search or enter customer name"
-                                                        autoComplete="off"
-                                                    />
-                                                    {(() => {
-                                                        const filtered = accountCustomers.filter(cust =>
-                                                            !purchaseInvoice.customerName ||
-                                                            cust.name.toLowerCase().includes(purchaseInvoice.customerName.toLowerCase()) ||
-                                                            (cust.phone && cust.phone.includes(purchaseInvoice.customerName)) ||
-                                                            (cust.gstin && cust.gstin.toLowerCase().includes(purchaseInvoice.customerName.toLowerCase()))
-                                                        );
-
-                                                        if (!isCustomerDropdownOpen || filtered.length === 0) return null;
-
-                                                        return (
-                                                            <div className="absolute z-50 left-0 right-0 top-full mt-1.5 max-h-60 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-md p-1.5 space-y-1">
-                                                                {filtered.map((cust, idx) => (
-                                                                    <div
-                                                                        key={cust._id || `${cust.name}-${idx}`}
-                                                                        onClick={() => {
-                                                                            setPurchaseInvoice(prev => ({
-                                                                                ...prev,
-                                                                                customerName: cust.name,
-                                                                                customerPhone: cust.phone || "",
-                                                                                customerGstin: (cust.gstin || "").toUpperCase(),
-                                                                                customerType: cust.gstin ? 'B2B' : (cust.customerType || 'B2C'),
-                                                                            }));
-                                                                            setIsCustomerDropdownOpen(false);
-                                                                        }}
-                                                                        className="p-2.5 rounded-lg hover:bg-slate-50 cursor-pointer flex justify-between items-center text-xs text-left transition-colors border border-transparent hover:border-slate-100"
-                                                                    >
-                                                                        <div className="flex-1 min-w-0 pr-2">
-                                                                            <p className="font-semibold text-slate-900 truncate">{cust.name}</p>
-                                                                            {cust.phone && <p className="text-[11px] text-slate-500">{cust.phone}</p>}
-                                                                        </div>
-                                                                        <div className="text-right flex-shrink-0">
-                                                                            {cust.gstin ? (
-                                                                                <span className="inline-block px-1.5 py-0.5 text-[10px] font-bold rounded bg-slate-100 text-slate-700 border border-slate-200">
-                                                                                    GST: {cust.gstin}
-                                                                                </span>
-                                                                            ) : (
-                                                                                <span className="inline-block px-1.5 py-0.5 text-[10px] rounded bg-slate-50 text-slate-500">
-                                                                                    B2C
-                                                                                </span>
-                                                                            )}
-                                                                        </div>
-                                                                    </div>
-                                                                ))}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        setIsCustomerDropdownOpen(false);
-                                                                    }}
-                                                                    className="w-full py-1 text-[11px] text-slate-500 hover:text-slate-700 border-t border-slate-100 mt-1 text-center font-medium"
-                                                                >
-                                                                    Close
-                                                                </button>
-                                                            </div>
-                                                        );
-                                                    })()}
-                                                </div>
-                                                <div className="space-y-2">
-                                                    <Label className="text-amber-100">Phone Number</Label>
-                                                    <Input
-                                                        value={purchaseInvoice.customerPhone}
-                                                        onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, customerPhone: e.target.value }))}
-                                                        className="bg-white/5 border-amber-400/30 text-amber-100"
-                                                        placeholder="Customer phone"
-                                                    />
-                                                </div>
-                                                <div className="space-y-2">
-                                                    <Label className="text-amber-100">GSTIN {purchaseInvoice.customerType === 'B2B' ? '*' : '(optional)'}</Label>
-                                                    <Input
-                                                        value={purchaseInvoice.customerGstin}
-                                                        onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, customerGstin: e.target.value.toUpperCase() }))}
-                                                        className="bg-white/5 border-amber-400/30 text-amber-100"
-                                                        placeholder={purchaseInvoice.customerType === 'B2B' ? "Customer GSTIN" : "Optional for B2C"}
-                                                    />
-                                                </div>
-                                            </div>
-                                        </div>
-
+                            <div className="lg:col-span-2 space-y-6">
+                                {/* 1. Top Settings Card */}
+                                <Card className="liquid-panel overflow-hidden rounded-[36px] border-white/55 p-5 space-y-4">
+                                    <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-3">
                                         <div className="space-y-2">
-                                            <div className="flex items-center justify-between">
-                                                <Label className="text-amber-100 flex items-center gap-1.5">
-                                                    <Layout className="h-4 w-4 text-amber-400" />
-                                                    Theme Template
-                                                </Label>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setIsEditingPurchaseTemplate(false);
-                                                        setIsPurchaseTemplateModalOpen(true);
-                                                    }}
-                                                    className="text-xs font-medium text-amber-400 hover:text-amber-300 underline"
-                                                >
-                                                    Manage
-                                                </button>
-                                            </div>
+                                            <Label className="text-slate-800 text-sm font-semibold">Transaction Type</Label>
                                             <Select
-                                                value={selectedTemplateId}
-                                                onValueChange={(val) => setSelectedTemplateId(val)}
+                                                value={purchaseInvoice.customerType}
+                                                onValueChange={(val: 'B2B' | 'B2C') => setPurchaseInvoice(prev => ({
+                                                    ...prev,
+                                                    customerType: val,
+                                                    customerGstin: val === 'B2C' ? '' : prev.customerGstin,
+                                                }))}
                                             >
-                                                <SelectTrigger className="bg-white/5 border-amber-400/30 text-amber-100">
-                                                    <SelectValue placeholder="Select Template" />
+                                                <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-350">
+                                                    <SelectValue />
                                                 </SelectTrigger>
-                                                <SelectContent className="bg-slate-900 border-amber-400/20 text-white max-h-48">
-                                                    {userTemplates.length === 0 ? (
-                                                        <SelectItem value="none" disabled>Default Template</SelectItem>
-                                                    ) : (
-                                                        userTemplates.map(t => (
-                                                            <SelectItem key={t._id} value={t._id}>
-                                                                {t.name} {t.isDefault ? "(Default)" : ""}
-                                                            </SelectItem>
-                                                        ))
-                                                    )}
+                                                <SelectContent className="bg-white border border-slate-200 text-slate-900">
+                                                    <SelectItem value="B2B">B2B</SelectItem>
+                                                    <SelectItem value="B2C">B2C</SelectItem>
                                                 </SelectContent>
                                             </Select>
                                         </div>
-                                        <div className="grid grid-cols-2 gap-4">
-                                            <div className="space-y-2">
-                                                <Label className="text-amber-100">Supplier Name *</Label>
-                                                <Input
-                                                    value={purchaseInvoice.supplierName}
-                                                    onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, supplierName: e.target.value }))}
-                                                    className="bg-white/5 border-amber-400/30 text-amber-100"
-                                                    placeholder="Supplier name"
-                                                />
-                                            </div>
-                                            <div className="space-y-2">
-                                                <Label className="text-amber-100">Phone</Label>
-                                                <Input
-                                                    value={purchaseInvoice.phone}
-                                                    onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, phone: e.target.value }))}
-                                                    className="bg-white/5 border-amber-400/30 text-amber-100"
-                                                    placeholder="Phone number"
-                                                />
-                                            </div>
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-4">
-                                            <div className="space-y-2">
-                                                <Label className="text-amber-100">GSTIN</Label>
-                                                <Input
-                                                    value={purchaseInvoice.gstin}
-                                                    onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, gstin: e.target.value }))}
-                                                    className="bg-white/5 border-amber-400/30 text-amber-100"
-                                                    placeholder="Supplier GSTIN"
-                                                />
-                                            </div>
-                                            <div className="space-y-2">
-                                                <Label className="text-amber-100">State of Supply *</Label>
-                                                <Select
-                                                    value={purchaseInvoice.stateOfSupply}
-                                                    onValueChange={(val) => setPurchaseInvoice(prev => ({ ...prev, stateOfSupply: val }))}
-                                                >
-                                                    <SelectTrigger className="bg-white/5 border-amber-400/30 text-amber-100">
-                                                        <SelectValue placeholder="Select State" />
-                                                    </SelectTrigger>
-                                                    <SelectContent className="bg-slate-900 border-amber-400/20 text-white max-h-[300px]">
-                                                        {INDIAN_STATES.map(state => (
-                                                            <SelectItem key={state} value={state}>{state}</SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            </div>
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-4">
-                                            <div className="space-y-2">
-                                                <Label className="text-amber-100">Bill No</Label>
-                                                <Input
-                                                    value={purchaseInvoice.billNo}
-                                                    onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, billNo: e.target.value }))}
-                                                    className="bg-white/5 border-amber-400/30 text-amber-100"
-                                                />
-                                            </div>
-                                            <div className="space-y-2">
-                                                <Label className="text-amber-100">Bill Date</Label>
-                                                <Input
-                                                    type="date"
-                                                    value={purchaseInvoice.billDate}
-                                                    onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, billDate: e.target.value }))}
-                                                    className="bg-white/5 border-amber-400/30 text-amber-100"
-                                                />
-                                            </div>
-                                        </div>
-
-                                        <div className="pt-2">
-                                            <Label className="text-amber-400 font-bold uppercase tracking-wider text-xs mb-3 block">Banking Details</Label>
-                                            <div className="grid grid-cols-2 gap-4">
-                                                <div className="space-y-2">
-                                                    <Label className="text-amber-100 text-xs">Bank Name</Label>
-                                                    <Input
-                                                        value={purchaseInvoice.bankName || ''}
-                                                        onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, bankName: e.target.value }))}
-                                                        className="bg-white/5 border-amber-400/30 text-amber-100"
-                                                        placeholder="e.g. HDFC Bank"
-                                                    />
-                                                </div>
-                                                <div className="space-y-2">
-                                                    <Label className="text-amber-100 text-xs">Account Type</Label>
-                                                    <Select
-                                                        value={purchaseInvoice.accountType || 'Current'}
-                                                        onValueChange={(val) => setPurchaseInvoice(prev => ({ ...prev, accountType: val }))}
-                                                    >
-                                                        <SelectTrigger className="bg-white/5 border-amber-400/30 text-amber-100">
-                                                            <SelectValue placeholder="Account Type" />
-                                                        </SelectTrigger>
-                                                        <SelectContent className="bg-slate-900 border-amber-400/20 text-white">
-                                                            <SelectItem value="Current">Current</SelectItem>
-                                                            <SelectItem value="Savings">Savings</SelectItem>
-                                                        </SelectContent>
-                                                    </Select>
-                                                </div>
-                                                <div className="space-y-2">
-                                                    <Label className="text-amber-100 text-xs">Account Number</Label>
-                                                    <Input
-                                                        value={purchaseInvoice.accountNumber || ''}
-                                                        onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, accountNumber: e.target.value }))}
-                                                        className="bg-white/5 border-amber-400/30 text-amber-100"
-                                                        placeholder="Account Number"
-                                                    />
-                                                </div>
-                                                <div className="space-y-2">
-                                                    <Label className="text-amber-100 text-xs">IFSC Code</Label>
-                                                    <Input
-                                                        value={purchaseInvoice.ifscCode || ''}
-                                                        onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, ifscCode: e.target.value }))}
-                                                        className="bg-white/5 border-amber-400/30 text-amber-100 uppercase"
-                                                        placeholder="IFSC Code"
-                                                    />
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        {/* Inter/Intra state indicator */}
-                                        {purchaseInvoice.stateOfSupply && (
-                                            <div className={`flex items-center gap-2 text-xs py-2 px-3 rounded-lg ${isInterStatePurchase()
-                                                ? 'bg-orange-500/20 text-orange-300 border border-orange-500/30'
-                                                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                                                }`}>
-                                                <AlertCircle className="h-3 w-3" />
-                                                {isInterStatePurchase()
-                                                    ? `Inter-State: ${purchaseInvoice.stateOfSupply} → ${BUSINESS_STATE} (IGST)`
-                                                    : `Intra-State: ${BUSINESS_STATE} (SGST + CGST)`
-                                                }
-                                            </div>
-                                        )}
-                                    </CardContent>
+                                    </div>
                                 </Card>
 
-                                {/* Add Item Form */}
-                                <Card className="backdrop-blur-2xl bg-white/10 border border-amber-400/20 rounded-3xl">
-                                    <CardHeader>
-                                        <CardTitle className="text-lg font-bold text-amber-100 flex items-center gap-2">
-                                            <Plus className="h-5 w-5 text-amber-400" />
-                                            Add Item
-                                        </CardTitle>
-                                    </CardHeader>
-                                    <CardContent className="space-y-4">
-                                        <div className="grid grid-cols-3 gap-4">
-                                            <div className="space-y-2">
-                                                <Label className="text-amber-100">Item Name *</Label>
+                                {/* 2. Supplier Details */}
+                                <Card className="liquid-panel overflow-hidden rounded-[36px] border-white/55 p-5">
+                                    <h2 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
+                                        <Building2 className="h-5 w-5 text-slate-800" />
+                                        Supplier Details
+                                    </h2>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">Supplier Name *</Label>
+                                            <Input
+                                                value={purchaseInvoice.supplierName}
+                                                onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, supplierName: e.target.value }))}
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-350"
+                                                placeholder="Supplier name"
+                                            />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">Phone</Label>
+                                            <Input
+                                                value={purchaseInvoice.phone}
+                                                onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, phone: e.target.value }))}
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-350"
+                                                placeholder="Phone number"
+                                            />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">GSTIN</Label>
+                                            <Input
+                                                value={purchaseInvoice.gstin}
+                                                onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, gstin: e.target.value }))}
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-350 uppercase"
+                                                placeholder="Supplier GSTIN"
+                                            />
+                                        </div>
+                                    </div>
+                                </Card>
+
+                                {/* 3. Banking Details */}
+                                <Card className="liquid-panel overflow-hidden rounded-[36px] border-white/55 p-5">
+                                    <h2 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
+                                        <CreditCard className="h-5 w-5 text-slate-800" />
+                                        Banking Details
+                                    </h2>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">Bank Name</Label>
+                                            <Input
+                                                value={purchaseInvoice.bankName || ''}
+                                                onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, bankName: e.target.value }))}
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-400"
+                                                placeholder="e.g. HDFC Bank"
+                                            />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">Account Type</Label>
+                                            <Select
+                                                value={purchaseInvoice.accountType || 'Current'}
+                                                onValueChange={(val) => setPurchaseInvoice(prev => ({ ...prev, accountType: val }))}
+                                            >
+                                                <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-400">
+                                                    <SelectValue placeholder="Account Type" />
+                                                </SelectTrigger>
+                                                <SelectContent className="bg-white border border-slate-200 text-slate-900">
+                                                    <SelectItem value="Current">Current</SelectItem>
+                                                    <SelectItem value="Savings">Savings</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">Account Number</Label>
+                                            <Input
+                                                value={purchaseInvoice.accountNumber || ''}
+                                                onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, accountNumber: e.target.value }))}
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-400"
+                                                placeholder="Account Number"
+                                            />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">IFSC Code</Label>
+                                            <Input
+                                                value={purchaseInvoice.ifscCode || ''}
+                                                onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, ifscCode: e.target.value }))}
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-400 uppercase"
+                                                placeholder="IFSC Code"
+                                            />
+                                        </div>
+                                    </div>
+                                </Card>
+
+                                {/* 4. Buyer / Customer Details */}
+                                <Card className="liquid-panel overflow-hidden rounded-[36px] border-white/55 p-5">
+                                    <h2 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
+                                        <User className="h-5 w-5 text-slate-800" />
+                                        Buyer / Customer Details
+                                    </h2>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        {/* Row 1: Customer Name * & Phone Number */}
+                                        <div className="space-y-2 relative" ref={customerDropdownRef}>
+                                            <div className="flex items-center justify-between">
+                                                <Label className="text-slate-800 text-sm font-semibold">Customer Name *</Label>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setIsCustomerDropdownOpen(false);
+                                                        setNewCustomerForm({
+                                                            customerType: purchaseInvoice.customerType || "B2C",
+                                                            name: purchaseInvoice.customerName || "",
+                                                            phone: purchaseInvoice.customerPhone || "",
+                                                            gstin: purchaseInvoice.customerGstin || "",
+                                                        });
+                                                        setIsAddCustomerOpen(true);
+                                                    }}
+                                                    className="text-xs text-indigo-700 hover:text-indigo-900 font-bold hover:underline bg-transparent border-0 p-0 shadow-none outline-none ring-0 focus:outline-none focus:ring-0 cursor-pointer"
+                                                    style={{ background: "transparent", border: "none", boxShadow: "none", padding: 0 }}
+                                                >
+                                                    + Add Customer
+                                                </button>
+                                            </div>
+                                            <Input
+                                                value={purchaseInvoice.customerName}
+                                                onChange={(e) => {
+                                                    setPurchaseInvoice(prev => ({ ...prev, customerName: e.target.value }));
+                                                    setIsCustomerDropdownOpen(true);
+                                                }}
+                                                onFocus={() => setIsCustomerDropdownOpen(true)}
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-350"
+                                                placeholder="Search or enter customer name"
+                                                autoComplete="off"
+                                            />
+                                            {(() => {
+                                                const filtered = accountCustomers.filter(cust =>
+                                                    !purchaseInvoice.customerName ||
+                                                    cust.name.toLowerCase().includes(purchaseInvoice.customerName.toLowerCase()) ||
+                                                    (cust.phone && cust.phone.includes(purchaseInvoice.customerName)) ||
+                                                    (cust.gstin && cust.gstin.toLowerCase().includes(purchaseInvoice.customerName.toLowerCase()))
+                                                );
+
+                                                if (!isCustomerDropdownOpen || filtered.length === 0) return null;
+
+                                                return (
+                                                    <div className="absolute z-50 left-0 right-0 top-full mt-1.5 max-h-60 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-md p-1.5 space-y-1">
+                                                        {filtered.map((cust, idx) => (
+                                                            <div
+                                                                key={cust._id || `${cust.name}-${idx}`}
+                                                                onClick={() => {
+                                                                    setPurchaseInvoice(prev => ({
+                                                                        ...prev,
+                                                                        customerName: cust.name,
+                                                                        customerPhone: cust.phone || "",
+                                                                        customerGstin: (cust.gstin || "").toUpperCase(),
+                                                                        customerType: cust.gstin ? 'B2B' : (cust.customerType || 'B2C'),
+                                                                    }));
+                                                                    setIsCustomerDropdownOpen(false);
+                                                                }}
+                                                                className="p-2.5 rounded-lg hover:bg-slate-50 cursor-pointer flex justify-between items-center text-xs text-left transition-colors border border-transparent hover:border-slate-100"
+                                                            >
+                                                                <div className="flex-1 min-w-0 pr-2">
+                                                                    <p className="font-semibold text-slate-900 truncate">{cust.name}</p>
+                                                                    {cust.phone && <p className="text-[11px] text-slate-500">{cust.phone}</p>}
+                                                                </div>
+                                                                <div className="text-right flex-shrink-0">
+                                                                    {cust.gstin ? (
+                                                                        <span className="inline-block px-1.5 py-0.5 text-[10px] font-bold rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                                                            GST: {cust.gstin}
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span className="inline-block px-1.5 py-0.5 text-[10px] rounded bg-slate-50 text-slate-500">
+                                                                            B2C
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                        ))}
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                setIsCustomerDropdownOpen(false);
+                                                            }}
+                                                            className="w-full py-1 text-[11px] text-slate-500 hover:text-slate-700 border-t border-slate-100 mt-1 text-center font-medium"
+                                                        >
+                                                            Close
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })()}
+                                        </div>
+
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">Phone Number</Label>
+                                            <Input
+                                                value={purchaseInvoice.customerPhone}
+                                                onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, customerPhone: e.target.value }))}
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-350"
+                                                placeholder="Customer phone"
+                                            />
+                                        </div>
+
+                                        {/* Row 2: GSTIN (optional) */}
+                                        <div className="space-y-2 md:col-span-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">GSTIN {purchaseInvoice.customerType === 'B2B' ? '*' : '(optional)'}</Label>
+                                            <Input
+                                                value={purchaseInvoice.customerGstin}
+                                                onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, customerGstin: e.target.value.toUpperCase() }))}
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 uppercase focus:border-slate-350"
+                                                placeholder={purchaseInvoice.customerType === 'B2B' ? "Customer GSTIN" : "Optional for B2C"}
+                                            />
+                                        </div>
+
+                                        {/* Row 3: Bill No & Bill Date */}
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">Bill No</Label>
+                                            <Input
+                                                value={purchaseInvoice.billNo}
+                                                onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, billNo: e.target.value }))}
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-350"
+                                            />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">Bill Date</Label>
+                                            <Input
+                                                type="date"
+                                                value={purchaseInvoice.billDate}
+                                                onChange={(e) => setPurchaseInvoice(prev => ({ ...prev, billDate: e.target.value }))}
+                                                className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-350"
+                                            />
+                                        </div>
+
+                                        {/* Row 4: State of Supply * */}
+                                        <div className="space-y-2 md:col-span-2">
+                                            <Label className="text-slate-800 text-sm font-semibold">State of Supply *</Label>
+                                            <Select
+                                                value={purchaseInvoice.stateOfSupply}
+                                                onValueChange={(val) => setPurchaseInvoice(prev => ({ ...prev, stateOfSupply: val }))}
+                                            >
+                                                <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-350">
+                                                    <SelectValue placeholder="Select State" />
+                                                </SelectTrigger>
+                                                <SelectContent className="bg-white border border-slate-200 text-slate-900 max-h-[300px]">
+                                                    {INDIAN_STATES.map(state => (
+                                                        <SelectItem key={state} value={state}>{state}</SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    </div>
+
+                                    {purchaseInvoice.stateOfSupply && (
+                                        <div className={`mt-4 flex items-center gap-2 text-xs font-medium py-2 px-3 rounded-[14px] border ${
+                                            isInterStatePurchase()
+                                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                                : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                        }`}>
+                                            <AlertCircle className="h-3.5 w-3.5" />
+                                            {isInterStatePurchase()
+                                                ? `Inter-State: ${purchaseInvoice.stateOfSupply} → ${BUSINESS_STATE} (IGST)`
+                                                : `Intra-State: ${BUSINESS_STATE} (SGST + CGST)`
+                                            }
+                                        </div>
+                                    )}
+                                </Card>
+
+                                {/* 5. Add Item */}
+                                <Card className="liquid-panel overflow-hidden rounded-[36px] border-white/55 p-5">
+                                    <h2 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
+                                        <Package className="h-5 w-5 text-slate-800" />
+                                        Add Item
+                                    </h2>
+                                    <div className="space-y-4">
+                                        {/* Row 1: Item Name *, Item Code, HSN / SAC Code */}
+                                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                                            <div className="col-span-2 space-y-2">
+                                                <Label className="text-slate-800 text-sm font-semibold">Item Name *</Label>
                                                 <Input
                                                     value={purchaseNewItem.itemName}
                                                     onChange={(e) => applyHsnSacAutomation('itemName', e.target.value)}
-                                                    className="bg-white/5 border-amber-400/30 text-amber-100"
+                                                    className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-300"
                                                     placeholder="Item name"
                                                 />
                                             </div>
                                             <div className="space-y-2">
-                                                <Label className="text-amber-100">Item Code</Label>
+                                                <Label className="text-slate-800 text-sm font-semibold">Item Code</Label>
                                                 <Input
                                                     value={purchaseNewItem.itemCode}
                                                     onChange={(e) => applyHsnSacAutomation('itemCode', e.target.value)}
-                                                    className="bg-white/5 border-amber-400/30 text-amber-100"
+                                                    className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-300"
                                                     placeholder="SKU / Code"
                                                 />
                                             </div>
                                             <div className="space-y-2">
-                                                <Label className="text-amber-100">HSN / SAC Code</Label>
-                                                <div className="grid grid-cols-[92px_1fr] gap-2">
+                                                <Label className="text-slate-800 text-sm font-semibold">HSN / SAC Code</Label>
+                                                <div className="grid grid-cols-[88px_1fr] gap-2">
                                                     <Select
                                                         value={purchaseNewItem.codeType || 'HSN'}
                                                         onValueChange={(val: 'HSN' | 'SAC') => setPurchaseNewItem(prev => ({ ...prev, codeType: val }))}
                                                     >
-                                                        <SelectTrigger className="bg-white/5 border-amber-400/30 text-amber-100">
+                                                        <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900">
                                                             <SelectValue />
                                                         </SelectTrigger>
-                                                        <SelectContent className="bg-slate-900 border-amber-400/20 text-white">
+                                                        <SelectContent className="bg-white border border-slate-200 text-slate-900">
                                                             <SelectItem value="HSN">HSN</SelectItem>
                                                             <SelectItem value="SAC">SAC</SelectItem>
                                                         </SelectContent>
@@ -3132,34 +3127,36 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                     <Input
                                                         value={purchaseNewItem.hsnCode}
                                                         onChange={(e) => setPurchaseNewItem(prev => ({ ...prev, hsnCode: e.target.value }))}
-                                                        className="bg-white/5 border-amber-400/30 text-amber-100"
+                                                        className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400 focus:border-slate-300"
                                                         placeholder={purchaseNewItem.codeType === 'SAC' ? "SAC code" : "Auto/manual HSN"}
                                                     />
                                                 </div>
                                             </div>
                                         </div>
-                                        <div className="grid grid-cols-4 gap-4">
+
+                                        {/* Row 2: Qty *, Unit, Price/Unit *, Discount %, GST %, Price includes tax */}
+                                        <div className="grid grid-cols-2 md:grid-cols-6 gap-3 items-end">
                                             <div className="space-y-2">
-                                                <Label className="text-amber-100">Qty *</Label>
+                                                <Label className="text-slate-800 text-sm font-semibold">Qty *</Label>
                                                 <ZeroClearInput
                                                     value={purchaseNewItem.quantity}
                                                     onChangeValue={(_, num) => setPurchaseNewItem(prev => ({ ...prev, quantity: num }))}
                                                     allowDecimals={false}
                                                     defaultZeroValue="0"
-                                                    className="bg-white/5 border-amber-400/30 text-amber-100"
+                                                    className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-300"
                                                     placeholder="0"
                                                 />
                                             </div>
                                             <div className="space-y-2">
-                                                <Label className="text-amber-100">Unit</Label>
+                                                <Label className="text-slate-800 text-sm font-semibold">Unit</Label>
                                                 <Select
                                                     value={purchaseNewItem.unit}
                                                     onValueChange={(val) => setPurchaseNewItem(prev => ({ ...prev, unit: val }))}
                                                 >
-                                                    <SelectTrigger className="bg-white/5 border-amber-400/30 text-amber-100">
+                                                    <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-300">
                                                         <SelectValue />
                                                     </SelectTrigger>
-                                                    <SelectContent className="bg-slate-900 border-amber-400/20 text-white">
+                                                    <SelectContent className="bg-white border border-slate-200 text-slate-900">
                                                         {UNITS.map(u => (
                                                             <SelectItem key={u} value={u}>{u}</SelectItem>
                                                         ))}
@@ -3167,348 +3164,384 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                 </Select>
                                             </div>
                                             <div className="space-y-2">
-                                                <Label className="text-amber-100">Price/Unit *</Label>
+                                                <Label className="text-slate-800 text-sm font-semibold">Price/Unit *</Label>
                                                 <ZeroClearInput
                                                     value={purchaseNewItem.pricePerUnit}
                                                     onChangeValue={(_, num) => setPurchaseNewItem(prev => ({ ...prev, pricePerUnit: num }))}
                                                     allowDecimals={true}
                                                     defaultZeroValue="0"
-                                                    className="bg-white/5 border-amber-400/30 text-amber-100"
+                                                    className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-300"
                                                     placeholder="0.00"
                                                 />
                                             </div>
                                             <div className="space-y-2">
-                                                <Label className="text-amber-100">Discount %</Label>
+                                                <Label className="text-slate-800 text-sm font-semibold">Discount %</Label>
                                                 <ZeroClearInput
                                                     value={purchaseNewItem.discountPercent}
                                                     onChangeValue={(_, num) => setPurchaseNewItem(prev => ({ ...prev, discountPercent: num }))}
                                                     allowDecimals={true}
                                                     max={100}
                                                     defaultZeroValue="0"
-                                                    className="bg-white/5 border-amber-400/30 text-amber-100"
+                                                    className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-300"
                                                     placeholder="0"
                                                 />
                                             </div>
-                                        </div>
-                                        <div className="grid grid-cols-3 gap-4 items-end">
                                             <div className="space-y-2">
-                                                <Label className="text-amber-100">GST %</Label>
+                                                <Label className="text-slate-800 text-sm font-semibold">GST %</Label>
                                                 <Select
                                                     value={String(purchaseNewItem.taxPercent)}
                                                     onValueChange={(val) => setPurchaseNewItem(prev => ({ ...prev, taxPercent: Number(val) }))}
                                                 >
-                                                    <SelectTrigger className="bg-white/5 border-amber-400/30 text-amber-100">
+                                                    <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 focus:border-slate-300">
                                                         <SelectValue />
                                                     </SelectTrigger>
-                                                    <SelectContent className="bg-slate-900 border-amber-400/20 text-white">
+                                                    <SelectContent className="bg-white border border-slate-200 text-slate-900">
                                                         {GST_SLABS.map(rate => (
                                                             <SelectItem key={rate} value={rate}>{rate}%</SelectItem>
                                                         ))}
                                                     </SelectContent>
                                                 </Select>
                                             </div>
-                                            <div className="flex items-center gap-2 pb-1">
+                                            <div className="flex items-center gap-2 h-10">
                                                 <input
                                                     type="checkbox"
                                                     checked={purchaseNewItem.priceWithTax}
                                                     onChange={(e) => setPurchaseNewItem(prev => ({ ...prev, priceWithTax: e.target.checked }))}
-                                                    className="rounded border-amber-400/30"
+                                                    className="rounded border-slate-300"
                                                 />
-                                                <Label className="text-amber-100 text-sm">Price includes tax</Label>
+                                                <Label className="text-slate-800 text-xs font-semibold leading-tight">Price includes tax</Label>
                                             </div>
-                                            <Button
-                                                onClick={addPurchaseItem}
-                                                className="bg-amber-600 hover:bg-amber-500 text-white font-bold h-10 rounded-xl"
-                                            >
-                                                <Plus className="h-4 w-4 mr-2" /> Add Item
-                                            </Button>
                                         </div>
 
-                                        {/* Preview calculation */}
                                         {(purchaseNewItem.pricePerUnit || 0) > 0 && purchaseInvoice.stateOfSupply && (
-                                            <div className="bg-amber-500/5 border border-amber-400/10 rounded-lg p-3 text-sm">
+                                            <div className="bg-slate-100 rounded-xl p-3 border border-slate-200 text-sm">
                                                 {(() => {
                                                     const calc = calculatePurchaseItemAmounts(purchaseNewItem);
                                                     return (
-                                                        <div className="flex gap-4 text-amber-200/80">
+                                                        <div className="flex flex-wrap gap-4 text-slate-700">
                                                             <span>Base: ₹{((purchaseNewItem.quantity || 0) * (purchaseNewItem.pricePerUnit || 0)).toFixed(2)}</span>
                                                             {(calc.discountAmount || 0) > 0 && <span>Disc: -₹{calc.discountAmount?.toFixed(2)}</span>}
                                                             {(calc.sgstAmount || 0) > 0 && <span>SGST: ₹{calc.sgstAmount?.toFixed(2)}</span>}
                                                             {(calc.cgstAmount || 0) > 0 && <span>CGST: ₹{calc.cgstAmount?.toFixed(2)}</span>}
                                                             {(calc.igstAmount || 0) > 0 && <span>IGST: ₹{calc.igstAmount?.toFixed(2)}</span>}
-                                                            <span className="font-bold text-amber-100">Total: ₹{calc.amount?.toFixed(2)}</span>
+                                                            <span className="font-bold text-slate-950">Total: ₹{calc.amount?.toFixed(2)}</span>
                                                         </div>
                                                     );
                                                 })()}
                                             </div>
                                         )}
-                                    </CardContent>
+
+                                        <Button
+                                            onClick={addPurchaseItem}
+                                            className="w-full h-11 bg-slate-950 hover:bg-slate-800 text-white font-bold rounded-full shadow-sm"
+                                        >
+                                            <Plus className="h-4 w-4 mr-2" /> Add Item
+                                        </Button>
+                                    </div>
                                 </Card>
 
                                 {/* Items Table */}
                                 {purchaseInvoice.items.length > 0 && (
-                                    <Card className="backdrop-blur-2xl bg-white/10 border border-amber-400/20 rounded-3xl">
-                                        <CardHeader>
-                                            <CardTitle className="text-lg font-bold text-amber-100">
-                                                Items ({purchaseInvoice.items.length})
-                                            </CardTitle>
-                                        </CardHeader>
-                                        <CardContent>
-                                            <div className="overflow-x-auto">
-                                                <table className="w-full text-sm">
-                                                    <thead>
-                                                        <tr className="border-b border-amber-400/20 text-amber-300/70">
-                                                            <th className="text-left py-2 px-2">#</th>
-                                                            <th className="text-left py-2 px-2">Item</th>
-                                                            <th className="text-right py-2 px-2">Qty</th>
-                                                            <th className="text-right py-2 px-2">Price</th>
-                                                            <th className="text-right py-2 px-2">Disc</th>
-                                                            <th className="text-right py-2 px-2">Tax</th>
-                                                            <th className="text-right py-2 px-2">Amount</th>
-                                                            <th className="text-center py-2 px-2"></th>
+                                    <Card className="liquid-panel overflow-hidden rounded-[36px] border-white/55 p-5">
+                                        <h2 className="text-lg font-bold text-slate-900 mb-3">
+                                            Items ({purchaseInvoice.items.length})
+                                        </h2>
+                                        <div className="overflow-x-auto">
+                                            <table className="w-full text-sm">
+                                                <thead>
+                                                    <tr className="border-b border-slate-200 text-slate-600 text-xs uppercase">
+                                                        <th className="text-left py-2 px-2">#</th>
+                                                        <th className="text-left py-2 px-2">Item</th>
+                                                        <th className="text-right py-2 px-2">Qty</th>
+                                                        <th className="text-right py-2 px-2">Price</th>
+                                                        <th className="text-right py-2 px-2">Disc</th>
+                                                        <th className="text-right py-2 px-2">Tax</th>
+                                                        <th className="text-right py-2 px-2">Amount</th>
+                                                        <th className="text-center py-2 px-2"></th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {purchaseInvoice.items.map((item, idx) => (
+                                                        <tr key={item.id} className="border-b border-slate-100 hover:bg-slate-50/70">
+                                                            <td className="py-2.5 px-2 text-slate-500">{idx + 1}</td>
+                                                            <td className="py-2.5 px-2">
+                                                                <div className="text-slate-950 font-semibold">{item.itemName}</div>
+                                                                <div className="text-slate-500 text-xs">
+                                                                    {item.itemCode && `${item.itemCode} • `}{item.hsnCode && `${item.codeType || 'HSN'}: ${item.hsnCode}`}
+                                                                </div>
+                                                            </td>
+                                                            <td className="py-2.5 px-2 text-right text-slate-900">{item.quantity} {item.unit}</td>
+                                                            <td className="py-2.5 px-2 text-right text-slate-900">₹{item.pricePerUnit.toFixed(2)}</td>
+                                                            <td className="py-2.5 px-2 text-right text-slate-600">
+                                                                {item.discountAmount > 0 ? `-₹${item.discountAmount.toFixed(2)}` : '-'}
+                                                            </td>
+                                                            <td className="py-2.5 px-2 text-right">
+                                                                <div className="text-slate-700">₹{item.taxAmount.toFixed(2)}</div>
+                                                                <div className="text-slate-500 text-xs">
+                                                                    {item.isInterState
+                                                                        ? `IGST ${item.igstRate}%`
+                                                                        : `S${item.sgstRate}% C${item.cgstRate}%`
+                                                                    }
+                                                                </div>
+                                                            </td>
+                                                            <td className="py-2.5 px-2 text-right font-bold text-slate-950">₹{item.amount.toFixed(2)}</td>
+                                                            <td className="py-2.5 px-2 text-center">
+                                                                <Button
+                                                                    variant="ghost"
+                                                                    size="sm"
+                                                                    onClick={() => removePurchaseItem(item.id)}
+                                                                    className="text-rose-500 hover:text-rose-700 hover:bg-rose-50 h-7 w-7 p-0"
+                                                                >
+                                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                                </Button>
+                                                            </td>
                                                         </tr>
-                                                    </thead>
-                                                    <tbody>
-                                                        {purchaseInvoice.items.map((item, idx) => (
-                                                            <tr key={item.id} className="border-b border-amber-400/10 hover:bg-white/5">
-                                                                <td className="py-2 px-2 text-amber-300/60">{idx + 1}</td>
-                                                                <td className="py-2 px-2">
-                                                                    <div className="text-amber-100 font-medium">{item.itemName}</div>
-                                                                    <div className="text-amber-300/50 text-xs">
-                                                                        {item.itemCode && `${item.itemCode} • `}{item.hsnCode && `${item.codeType || 'HSN'}: ${item.hsnCode}`}
-                                                                    </div>
-                                                                </td>
-                                                                <td className="py-2 px-2 text-right text-amber-100">{item.quantity} {item.unit}</td>
-                                                                <td className="py-2 px-2 text-right text-amber-100">₹{item.pricePerUnit.toFixed(2)}</td>
-                                                                <td className="py-2 px-2 text-right text-amber-200/70">
-                                                                    {item.discountAmount > 0 ? `-₹${item.discountAmount.toFixed(2)}` : '-'}
-                                                                </td>
-                                                                <td className="py-2 px-2 text-right">
-                                                                    <div className="text-amber-200/70">₹{item.taxAmount.toFixed(2)}</div>
-                                                                    <div className="text-amber-400/50 text-xs">
-                                                                        {item.isInterState
-                                                                            ? `IGST ${item.igstRate}%`
-                                                                            : `S${item.sgstRate}% C${item.cgstRate}%`
-                                                                        }
-                                                                    </div>
-                                                                </td>
-                                                                <td className="py-2 px-2 text-right font-bold text-amber-100">₹{item.amount.toFixed(2)}</td>
-                                                                <td className="py-2 px-2 text-center">
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="sm"
-                                                                        onClick={() => removePurchaseItem(item.id)}
-                                                                        className="text-red-300 hover:text-red-100 hover:bg-red-500/20 h-7 w-7 p-0"
-                                                                    >
-                                                                        <Trash2 className="h-3 w-3" />
-                                                                    </Button>
-                                                                </td>
-                                                            </tr>
-                                                        ))}
-                                                    </tbody>
-                                                </table>
-                                            </div>
-                                        </CardContent>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
                                     </Card>
                                 )}
                             </div>
 
-                            {/* Right Column - Summary Panel (1 col) */}
-                            <div className="col-span-1 space-y-6">
-                                <Card className="backdrop-blur-2xl bg-white/10 border border-amber-400/20 rounded-3xl sticky top-6">
-                                    <CardHeader>
-                                        <CardTitle className="text-lg font-bold text-amber-100 flex items-center gap-2">
-                                            <Calculator className="h-5 w-5 text-amber-400" />
-                                            Summary
-                                        </CardTitle>
-                                    </CardHeader>
-                                    <CardContent className="space-y-4">
-                                        {/* Subtotal */}
-                                        <div className="flex justify-between text-amber-200/80">
-                                            <span>Subtotal</span>
-                                            <span>₹{purchaseInvoice.subtotal.toFixed(2)}</span>
+                            {/* 6. Right Column - Summary Panel (1 col) */}
+                            <div className="lg:col-span-1 space-y-6">
+                                <Card className="liquid-panel overflow-hidden rounded-[36px] border-white/55 p-5 sticky top-6">
+                                    <h2 className="text-xl font-bold text-slate-950 mb-6 flex items-center gap-3">
+                                        <IndianRupee className="h-5 w-5 text-slate-900" />
+                                        Summary
+                                    </h2>
+
+                                    <div className="space-y-3">
+                                        <div className="flex justify-between items-center text-sm">
+                                            <span className="text-slate-600">Subtotal</span>
+                                            <span className="text-slate-900 font-medium">₹{purchaseInvoice.subtotal.toFixed(2)}</span>
                                         </div>
 
-                                        {/* GST Breakdown */}
                                         {purchaseInvoice.totalSgst > 0 && (
-                                            <div className="flex justify-between text-amber-300/70 text-sm">
-                                                <span>SGST</span>
-                                                <span>₹{purchaseInvoice.totalSgst.toFixed(2)}</span>
+                                            <div className="flex justify-between items-center text-sm">
+                                                <span className="text-slate-600">SGST</span>
+                                                <span className="text-slate-900">₹{purchaseInvoice.totalSgst.toFixed(2)}</span>
                                             </div>
                                         )}
                                         {purchaseInvoice.totalCgst > 0 && (
-                                            <div className="flex justify-between text-amber-300/70 text-sm">
-                                                <span>CGST</span>
-                                                <span>₹{purchaseInvoice.totalCgst.toFixed(2)}</span>
+                                            <div className="flex justify-between items-center text-sm">
+                                                <span className="text-slate-600">CGST</span>
+                                                <span className="text-slate-900">₹{purchaseInvoice.totalCgst.toFixed(2)}</span>
                                             </div>
                                         )}
                                         {purchaseInvoice.totalIgst > 0 && (
-                                            <div className="flex justify-between text-orange-300/70 text-sm">
-                                                <span>IGST</span>
-                                                <span>₹{purchaseInvoice.totalIgst.toFixed(2)}</span>
+                                            <div className="flex justify-between items-center text-sm">
+                                                <span className="text-slate-600">IGST</span>
+                                                <span className="text-slate-900">₹{purchaseInvoice.totalIgst.toFixed(2)}</span>
                                             </div>
                                         )}
 
-                                        <div className="flex justify-between text-amber-200/80 text-sm">
-                                            <span>Total Tax</span>
-                                            <span>₹{purchaseInvoice.totalTax.toFixed(2)}</span>
+                                        <div className="flex justify-between items-center text-sm border-t border-slate-200 pt-2">
+                                            <span className="text-slate-600 font-semibold">Total Tax</span>
+                                            <span className="text-slate-900">₹{purchaseInvoice.totalTax.toFixed(2)}</span>
                                         </div>
 
-                                        <div className="border-t border-amber-400/20 pt-3 flex justify-between font-bold text-xl text-amber-100">
-                                            <span className="flex items-center gap-1"><IndianRupee className="h-5 w-5" /> Total</span>
-                                            <span>₹{purchaseInvoice.total.toFixed(2)}</span>
+                                        <div className="flex justify-between items-center py-3 border-t border-slate-200">
+                                            <span className="text-slate-900 font-bold text-lg">Total</span>
+                                            <span className="text-2xl font-black text-slate-950">
+                                                ₹{purchaseInvoice.total.toFixed(2)}
+                                            </span>
                                         </div>
 
-                                        {/* Paid / Balance & Payment Actions */}
-                                        <div className="border-t border-amber-400/20 pt-3 space-y-3">
-                                            {purchaseInvoice.paid > 0 && (
-                                                <div className="flex justify-between items-center text-sm mb-1">
-                                                    <span className="text-amber-100 font-semibold">Amount Paid</span>
-                                                    <span className="font-bold text-emerald-400">₹{purchaseInvoice.paid.toFixed(2)}</span>
-                                                </div>
-                                            )}
+                                        <div className="flex justify-between items-center py-2 border-t border-slate-200">
+                                            <span className="text-slate-600 font-semibold">Balance Due</span>
+                                            <span className={`text-xl font-bold ${purchaseInvoice.balance > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                                                ₹{purchaseInvoice.balance.toFixed(2)}
+                                            </span>
+                                        </div>
+                                    </div>
 
-                                            {purchaseInvoice.paymentMethod && (
-                                                <div className="flex justify-between items-center text-xs text-amber-200/80 mb-1">
-                                                    <span>Payment Method</span>
-                                                    <span className="font-semibold uppercase tracking-wider text-amber-300">
-                                                        {purchaseInvoice.paymentMethod.replace(/_/g, ' ')}
-                                                    </span>
-                                                </div>
-                                            )}
+                                    {/* Payment Action */}
+                                    <div className="mt-4 pt-4 border-t border-slate-200 space-y-2">
+                                        {purchaseInvoice.paid > 0 && (
+                                            <div className="flex justify-between items-center text-sm mb-2">
+                                                <span className="text-slate-600 font-semibold">Amount Paid</span>
+                                                <span className="font-semibold text-emerald-600">₹{purchaseInvoice.paid.toFixed(2)}</span>
+                                            </div>
+                                        )}
 
-                                            <Button
-                                                onClick={() => {
-                                                    if (purchaseInvoice.items.length === 0) {
-                                                        toast.error("Please add at least one item before recording payment.");
-                                                        return;
-                                                    }
-                                                    setSelectedPaymentInvoiceId(null);
-                                                    setPaymentForm(prev => ({
-                                                        ...prev,
-                                                        amount: purchaseInvoice.paid > 0 ? purchaseInvoice.paid : purchaseInvoice.total,
-                                                        paymentMethod: (purchaseInvoice.paymentMethod || 'cash').toLowerCase()
-                                                    }));
-                                                    setIsRecordPaymentOpen(true);
-                                                }}
-                                                className={`w-full font-bold rounded-xl py-6 shadow-sm transition-all flex items-center justify-center gap-2 ${
-                                                    isPaymentRecorded
-                                                        ? "bg-emerald-500 hover:bg-emerald-600 text-white"
-                                                        : "bg-amber-500 hover:bg-amber-600 text-slate-950"
-                                                }`}
-                                            >
-                                                <CreditCard className="h-5 w-5" />
-                                                {isPaymentRecorded ? "Edit / Update Payment" : "Record Payment"}
-                                            </Button>
-
-                                            {lastSavedPurchaseId && (
-                                                <Button onClick={() => downloadPurchaseInvoicePDF(purchaseInvoice)} variant="outline" className="w-full bg-white/5 border-amber-400/30 text-amber-200 hover:bg-white/10 rounded-xl py-4 font-bold flex items-center justify-center gap-2">
-                                                    <Printer className="h-5 w-5" />
-                                                    Print Invoice
-                                                </Button>
-                                            )}
-
-                                            <div className="flex justify-between text-sm">
-                                                <span className="text-amber-300/70 font-semibold">Balance Due</span>
-                                                <span className={`font-bold ${purchaseInvoice.balance > 0 ? 'text-red-400' : 'text-emerald-400'}`}>
-                                                    ₹{purchaseInvoice.balance.toFixed(2)}
+                                        {purchaseInvoice.paymentMethod && (
+                                            <div className="flex justify-between items-center text-xs text-slate-600 mb-2">
+                                                <span>Payment Method</span>
+                                                <span className="font-semibold uppercase tracking-wider text-slate-900">
+                                                    {purchaseInvoice.paymentMethod.replace(/_/g, ' ')}
                                                 </span>
                                             </div>
-                                        </div>
+                                        )}
 
-                                        {/* Action Buttons */}
-                                        <div className="border-t border-amber-400/20 pt-3 space-y-2">
-                                            <div className="grid grid-cols-2 gap-2">
-                                                <Button
-                                                    onClick={() => savePurchaseInvoice('draft')}
-                                                    disabled={isPurchaseSaving || (purchaseInvoice.status !== 'draft' && purchaseInvoice.status !== undefined)}
-                                                    variant="outline"
-                                                    className="w-full border-amber-400/30 text-amber-100 hover:bg-amber-400/10 font-bold h-12 rounded-xl"
-                                                >
-                                                    Save Draft
-                                                </Button>
-                                                <Button
-                                                    onClick={() => {
-                                                        if (!isPaymentRecorded && !lastSavedPurchaseId) {
-                                                            toast.error("Please record payment before saving invoice.");
-                                                            setSelectedPaymentInvoiceId(null);
-                                                            setPaymentForm(prev => ({
-                                                                ...prev,
-                                                                amount: purchaseInvoice.total,
-                                                                paymentMethod: (purchaseInvoice.paymentMethod || 'cash').toLowerCase()
-                                                            }));
-                                                            setIsRecordPaymentOpen(true);
-                                                            return;
-                                                        }
-                                                        savePurchaseInvoice('completed');
-                                                    }}
-                                                    disabled={isPurchaseSaving || purchaseInvoice.items.length === 0 || (!isPaymentRecorded && !lastSavedPurchaseId)}
-                                                    className={`w-full font-bold h-12 rounded-xl transition-all duration-300 ${
-                                                        !isPaymentRecorded && !lastSavedPurchaseId
-                                                            ? "bg-slate-700/50 text-slate-400 cursor-not-allowed hover:bg-slate-700/50"
-                                                            : "bg-amber-600 hover:bg-amber-500 text-white"
-                                                    }`}
-                                                >
-                                                    {isPurchaseSaving ? (
-                                                        <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Saving...</>
-                                                    ) : (
-                                                        <><Save className="h-4 w-4 mr-2" /> Save Invoice</>
-                                                    )}
-                                                </Button>
-                                            </div>
+                                        <Button
+                                            onClick={() => {
+                                                if (purchaseInvoice.items.length === 0) {
+                                                    toast.error("Please add at least one item before recording payment.");
+                                                    return;
+                                                }
+                                                setSelectedPaymentInvoiceId(null);
+                                                setPaymentForm(prev => ({
+                                                    ...prev,
+                                                    amount: purchaseInvoice.paid > 0 ? purchaseInvoice.paid : purchaseInvoice.total,
+                                                    paymentMethod: (purchaseInvoice.paymentMethod || 'cash').toLowerCase()
+                                                }));
+                                                setIsRecordPaymentOpen(true);
+                                            }}
+                                            className={`w-full text-white rounded-xl py-6 font-bold shadow-sm transition-all flex items-center justify-center gap-2 ${
+                                                isPaymentRecorded
+                                                    ? "bg-emerald-600 hover:bg-emerald-700"
+                                                    : "bg-slate-950 hover:bg-slate-800"
+                                            }`}
+                                        >
+                                            <CreditCard className="h-5 w-5" />
+                                            {isPaymentRecorded ? "Edit / Update Payment" : "Record Payment"}
+                                        </Button>
 
-                                            {!isPaymentRecorded && !lastSavedPurchaseId && purchaseInvoice.items.length > 0 && (
-                                                <div className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-amber-500/10 border border-amber-400/30 text-amber-200 text-xs font-semibold">
-                                                    <CreditCard className="h-3.5 w-3.5 text-amber-400" />
-                                                    <span>Record payment above to enable Save Invoice</span>
-                                                </div>
-                                            )}
+                                        {lastSavedPurchaseId && (
+                                            <Button onClick={() => downloadPurchaseInvoicePDF(purchaseInvoice)} variant="outline" className="w-full bg-white/60 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl py-6 font-bold flex items-center justify-center gap-2">
+                                                <Printer className="h-5 w-5" />
+                                                Print Invoice
+                                            </Button>
+                                        )}
+                                    </div>
 
-                                            <div className="grid grid-cols-1 gap-2">
-                                                <Button onClick={resetPurchaseForm} variant="outline" className="py-2 bg-white/5 border-amber-400/30 text-amber-200 hover:bg-white/10 text-sm rounded-xl font-bold">
-                                                    <Trash2 className="h-4 w-4 mr-1" />
-                                                    Clear Form
-                                                </Button>
-                                            </div>
-
+                                    {/* Theme Template Section (moved right above bottom action buttons) */}
+                                    <div className="mt-4 pt-4 border-t border-slate-200 space-y-1.5">
+                                        <div className="flex items-center justify-between">
+                                            <Label className="text-slate-800 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+                                                <Layout className="h-3.5 w-3.5 text-slate-800" />
+                                                Theme Template
+                                            </Label>
                                             <button
-                                                onClick={sharePurchaseOnWhatsApp}
-                                                className="w-full py-3 bg-[#25D366]/10 text-[#25D366] rounded-xl font-bold hover:bg-[#25D366]/20 transition-all duration-300 border border-[#25D366]/30 hover:border-[#25D366]/50 flex items-center justify-center gap-2 shadow-lg shadow-[#25D366]/10"
+                                                type="button"
+                                                onClick={() => {
+                                                    setIsEditingPurchaseTemplate(false);
+                                                    setIsPurchaseTemplateModalOpen(true);
+                                                }}
+                                                className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 underline"
                                             >
-                                                <MessageCircle className="h-5 w-5" />
-                                                Share on WhatsApp
+                                                Manage
                                             </button>
                                         </div>
-                                    </CardContent>
+                                        <Select
+                                            value={selectedTemplateId}
+                                            onValueChange={(val) => setSelectedTemplateId(val)}
+                                        >
+                                            <SelectTrigger className="h-10 rounded-[14px] border-slate-200 bg-white text-slate-900 focus:border-slate-350">
+                                                <SelectValue placeholder="Select Template" />
+                                            </SelectTrigger>
+                                            <SelectContent className="bg-white border border-slate-200 text-slate-900 max-h-48 overflow-y-auto">
+                                                {userTemplates.length === 0 ? (
+                                                    <SelectItem value="none" disabled>Default Template</SelectItem>
+                                                ) : (
+                                                    userTemplates.map(t => (
+                                                        <SelectItem key={t._id} value={t._id}>
+                                                            {t.name} {t.isDefault ? "(Default)" : ""}
+                                                        </SelectItem>
+                                                    ))
+                                                )}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+
+                                    {/* Bottom Action Buttons */}
+                                    <div className="mt-6 space-y-2">
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <Button
+                                                onClick={() => savePurchaseInvoice('draft')}
+                                                disabled={isPurchaseSaving || (purchaseInvoice.status !== 'draft' && purchaseInvoice.status !== undefined)}
+                                                variant="outline"
+                                                className="h-12 rounded-xl bg-white border-slate-200 text-slate-900 font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+                                            >
+                                                Save Draft
+                                            </Button>
+                                            <Button
+                                                onClick={() => {
+                                                    if (!isPaymentRecorded && !lastSavedPurchaseId) {
+                                                        toast.error("Please record payment before saving invoice.");
+                                                        setSelectedPaymentInvoiceId(null);
+                                                        setPaymentForm(prev => ({
+                                                            ...prev,
+                                                            amount: purchaseInvoice.total,
+                                                            paymentMethod: (purchaseInvoice.paymentMethod || 'cash').toLowerCase()
+                                                        }));
+                                                        setIsRecordPaymentOpen(true);
+                                                        return;
+                                                    }
+                                                    savePurchaseInvoice('completed');
+                                                }}
+                                                disabled={isPurchaseSaving || purchaseInvoice.items.length === 0 || (!isPaymentRecorded && !lastSavedPurchaseId)}
+                                                className={`h-12 rounded-xl font-semibold transition-all duration-300 ${
+                                                    !isPaymentRecorded && !lastSavedPurchaseId
+                                                        ? "bg-slate-200 text-slate-400 cursor-not-allowed hover:bg-slate-200"
+                                                        : "bg-slate-950 text-white hover:bg-slate-800"
+                                                }`}
+                                            >
+                                                {isPurchaseSaving ? (
+                                                    <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Saving...</>
+                                                ) : (
+                                                    <><Save className="h-4 w-4 mr-2" /> Save Invoice</>
+                                                )}
+                                            </Button>
+                                        </div>
+
+                                        {!isPaymentRecorded && !lastSavedPurchaseId && purchaseInvoice.items.length > 0 && (
+                                            <div className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
+                                                <CreditCard className="h-3.5 w-3.5 text-amber-600" />
+                                                <span>Record payment above to enable Save Invoice</span>
+                                            </div>
+                                        )}
+
+                                        <div className="grid grid-cols-1 gap-2">
+                                            <Button
+                                                onClick={resetPurchaseForm}
+                                                variant="outline"
+                                                className="h-10 rounded-xl bg-white/60 border-slate-200 text-rose-700 hover:bg-rose-50 hover:border-rose-200 font-semibold"
+                                            >
+                                                <Trash2 className="h-4 w-4 mr-1.5" />
+                                                Clear Form
+                                            </Button>
+                                        </div>
+
+                                        <button
+                                            onClick={sharePurchaseOnWhatsApp}
+                                            className="w-full py-3 bg-[#25D366] text-white rounded-full font-bold hover:bg-[#20ba56] transition-all duration-300 flex items-center justify-center gap-2 shadow-sm"
+                                        >
+                                            <MessageCircle className="h-5 w-5" />
+                                            Share on WhatsApp
+                                        </button>
+                                    </div>
                                 </Card>
                             </div>
 
                             {/* Purchase Invoice History Section */}
-                            <Card className="col-span-3 mt-8 backdrop-blur-2xl bg-white/10 border border-amber-400/20 rounded-3xl p-6">
+                            <Card className="lg:col-span-3 mt-4 liquid-panel overflow-hidden rounded-[36px] border-white/55 p-8 shadow-sm">
                                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
                                     <div>
-                                        <h3 className="text-xl font-bold text-amber-100 flex items-center gap-2">
-                                            <FileText className="h-6 w-6 text-amber-400" />
+                                        <h3 className="text-2xl font-semibold tracking-tight text-slate-950 flex items-center gap-3">
+                                            <FileText className="h-6 w-6 text-slate-900" />
                                             Purchase Invoice History
                                         </h3>
-                                        <p className="text-amber-300/70 text-xs mt-1">
+                                        <p className="text-slate-500 text-sm mt-1">
                                             {purchaseInvoices.length} purchase bill{purchaseInvoices.length !== 1 ? 's' : ''} recorded
                                         </p>
                                     </div>
                                     <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
                                         <div className="relative w-full md:w-72">
-                                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-amber-300/60" />
+                                            <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
                                             <Input
                                                 type="text"
                                                 placeholder="Search by Bill No, Supplier..."
                                                 value={purchaseSearchTerm}
                                                 onChange={(e) => setPurchaseSearchTerm(e.target.value)}
-                                                className="pl-9 bg-white/5 border-amber-400/30 text-amber-100 placeholder:text-amber-300/50 rounded-xl"
+                                                className="pl-11 h-11 rounded-[14px] border-slate-200 bg-white/80 text-slate-900 placeholder:text-slate-400"
                                             />
                                         </div>
                                         <Button
                                             onClick={exportPurchaseHistoryToCSV}
-                                            className="h-10 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold flex items-center gap-2 shadow-sm transition-all"
+                                            className="h-11 px-4 rounded-xl bg-slate-950 hover:bg-slate-800 text-white font-semibold flex items-center gap-2 shadow-sm transition-all"
                                         >
                                             <Download className="h-4 w-4" />
                                             Export CSV
@@ -3519,19 +3552,19 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                 {/* Summary Stats */}
                                 {purchaseInvoices.length > 0 && (
                                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-                                        <div className="bg-white/5 border border-amber-400/10 rounded-2xl p-4">
-                                            <p className="text-xs text-amber-300/70 uppercase font-medium">Total Bills</p>
-                                            <p className="text-2xl font-bold text-amber-100">{purchaseInvoices.length}</p>
+                                        <div className="bg-slate-50 border border-slate-200 rounded-[20px] p-4">
+                                            <p className="text-xs text-slate-500 uppercase font-semibold">Total Bills</p>
+                                            <p className="text-2xl font-bold text-slate-950 mt-1">{purchaseInvoices.length}</p>
                                         </div>
-                                        <div className="bg-white/5 border border-amber-400/10 rounded-2xl p-4">
-                                            <p className="text-xs text-amber-300/70 uppercase font-medium">Total Purchased Value</p>
-                                            <p className="text-2xl font-bold text-amber-400">
+                                        <div className="bg-slate-50 border border-slate-200 rounded-[20px] p-4">
+                                            <p className="text-xs text-slate-500 uppercase font-semibold">Total Purchased Value</p>
+                                            <p className="text-2xl font-bold text-indigo-600 mt-1">
                                                 ₹{purchaseInvoices.reduce((sum, inv) => sum + (inv.total || 0), 0).toFixed(2)}
                                             </p>
                                         </div>
-                                        <div className="bg-white/5 border border-amber-400/10 rounded-2xl p-4">
-                                            <p className="text-xs text-amber-300/70 uppercase font-medium">Total Balance Due</p>
-                                            <p className="text-2xl font-bold text-rose-400">
+                                        <div className="bg-slate-50 border border-slate-200 rounded-[20px] p-4">
+                                            <p className="text-xs text-slate-500 uppercase font-semibold">Total Balance Due</p>
+                                            <p className="text-2xl font-bold text-rose-600 mt-1">
                                                 ₹{purchaseInvoices.reduce((sum, inv) => sum + getPurchaseInvoiceBalance(inv), 0).toFixed(2)}
                                             </p>
                                         </div>
@@ -3556,9 +3589,9 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
 
                                     if (filtered.length === 0) {
                                         return (
-                                            <div className="text-center py-12 text-amber-300/60 bg-white/5 rounded-2xl border border-amber-400/10">
-                                                <FileText className="h-12 w-12 text-amber-400/40 mx-auto mb-3" />
-                                                <p className="text-base font-semibold">No purchase invoices found</p>
+                                            <div className="text-center py-12 text-slate-500 bg-slate-50 rounded-[24px] border border-slate-200">
+                                                <FileText className="h-12 w-12 text-slate-400 mx-auto mb-3" />
+                                                <p className="text-base font-semibold text-slate-800">No purchase invoices found</p>
                                                 <p className="text-xs mt-1">Create your first purchase bill above to see history</p>
                                             </div>
                                         );
@@ -3572,54 +3605,54 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                 return (
                                                     <div
                                                         key={inv._id}
-                                                        className="bg-white/5 border border-amber-400/20 rounded-2xl p-5 hover:border-amber-400/40 transition-all shadow-md"
+                                                        className="bg-white/80 border border-slate-200 rounded-[24px] p-5 hover:bg-white hover:border-slate-300 transition-all shadow-sm"
                                                     >
                                                         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                                                             <div className="space-y-1">
                                                                 <div className="flex flex-wrap items-center gap-2">
-                                                                    <span className="font-bold text-lg text-amber-100">{inv.billNo}</span>
-                                                                    <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                                                    <span className="font-bold text-lg text-slate-950">{inv.billNo}</span>
+                                                                    <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200">
                                                                         PURCHASE BILL
                                                                     </span>
                                                                     {isPaid ? (
-                                                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                                                             Paid
                                                                         </span>
                                                                     ) : isPartial ? (
-                                                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
                                                                             Partial
                                                                         </span>
                                                                     ) : String(inv.paymentMethod || '').toLowerCase() === 'credit' ? (
-                                                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                                                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
                                                                             Credit
                                                                         </span>
                                                                     ) : (
-                                                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                                                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
                                                                             Unpaid
                                                                         </span>
                                                                     )}
                                                                 </div>
 
-                                                                <p className="text-sm font-medium text-white">
-                                                                    Supplier: <span className="text-amber-200">{inv.supplierName}</span>
+                                                                <p className="text-sm font-medium text-slate-900">
+                                                                    Supplier: <span className="text-slate-700 font-semibold">{inv.supplierName}</span>
                                                                     {inv.phone ? ` (${inv.phone})` : ''}
                                                                 </p>
-                                                                <p className="text-xs text-amber-300/70">
+                                                                <p className="text-xs text-slate-500">
                                                                     Date: {inv.billDate} | State: {inv.stateOfSupply} | Payment: {String(inv.paymentMethod || 'Cash').replace(/_/g, ' ')}
                                                                     {inv.customerName ? ` | Customer: ${inv.customerName}` : ''}
                                                                 </p>
-                                                                <p className="text-xs text-amber-400/60 mt-1">
+                                                                <p className="text-xs text-slate-500 mt-1">
                                                                     {inv.items?.length || 0} {inv.items?.length === 1 ? 'item' : 'items'} included{Array.isArray(inv.items) && inv.items.length > 0 ? `: ${inv.items.map((it: any) => it.itemName).filter(Boolean).join(', ')}` : ''}
                                                                 </p>
                                                             </div>
 
-                                                            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between lg:justify-end gap-4 border-t lg:border-t-0 border-white/10 pt-3 lg:pt-0">
+                                                            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between lg:justify-end gap-4 border-t lg:border-t-0 border-slate-200 pt-3 lg:pt-0">
                                                                 <div className="text-left sm:text-right">
-                                                                    <p className="text-xl font-bold text-emerald-400">₹{(inv.total || 0).toFixed(2)}</p>
+                                                                    <p className="text-xl font-bold text-slate-950">₹{(inv.total || 0).toFixed(2)}</p>
                                                                     {getPurchaseInvoiceBalance(inv) > 0 ? (
-                                                                        <p className="text-xs text-rose-400 font-semibold">Due: ₹{getPurchaseInvoiceBalance(inv).toFixed(2)}</p>
+                                                                        <p className="text-xs text-rose-600 font-semibold">Due: ₹{getPurchaseInvoiceBalance(inv).toFixed(2)}</p>
                                                                     ) : (
-                                                                        <p className="text-xs text-emerald-400 font-medium">Fully Paid</p>
+                                                                        <p className="text-xs text-emerald-600 font-medium">Fully Paid</p>
                                                                     )}
                                                                 </div>
 
@@ -3629,7 +3662,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                             size="sm"
                                                                             variant="outline"
                                                                             onClick={() => continuePurchaseDraft(inv)}
-                                                                            className="bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20 hover:text-amber-100 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
+                                                                            className="bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
                                                                         >
                                                                             <Edit3 className="h-3.5 w-3.5 mr-1.5" />
                                                                             Continue Draft
@@ -3637,24 +3670,24 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                     ) : (
                                                                         getPurchaseInvoiceBalance(inv) > 0 && (
                                                                             <Button
-                                                                            size="sm"
-                                                                            variant="outline"
-                                                                            onClick={() => {
-                                                                                setSelectedPaymentInvoiceId(inv._id);
-                                                                                setPaymentForm(prev => ({
-                                                                                    ...prev,
-                                                                                    amount: getPurchaseInvoiceBalance(inv),
-                                                                                    paymentMethod: (inv.paymentMethod && String(inv.paymentMethod).toLowerCase() !== 'credit'
-                                                                                        ? String(inv.paymentMethod).toLowerCase()
-                                                                                        : 'cash')
-                                                                                }));
-                                                                                setIsRecordPaymentOpen(true);
-                                                                            }}
-                                                                            className="bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-100 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
-                                                                        >
-                                                                            <CreditCard className="h-3.5 w-3.5 mr-1.5" />
-                                                                            Pay
-                                                                        </Button>
+                                                                                size="sm"
+                                                                                variant="outline"
+                                                                                onClick={() => {
+                                                                                    setSelectedPaymentInvoiceId(inv._id);
+                                                                                    setPaymentForm(prev => ({
+                                                                                        ...prev,
+                                                                                        amount: getPurchaseInvoiceBalance(inv),
+                                                                                        paymentMethod: (inv.paymentMethod && String(inv.paymentMethod).toLowerCase() !== 'credit'
+                                                                                            ? String(inv.paymentMethod).toLowerCase()
+                                                                                            : 'cash')
+                                                                                    }));
+                                                                                    setIsRecordPaymentOpen(true);
+                                                                                }}
+                                                                                className="bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
+                                                                            >
+                                                                                <CreditCard className="h-3.5 w-3.5 mr-1.5" />
+                                                                                Pay
+                                                                            </Button>
                                                                         )
                                                                     )}
 
@@ -3662,9 +3695,9 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                         size="sm"
                                                                         variant="outline"
                                                                         onClick={() => window.open(`/purchase-invoice/view/${inv._id}`, '_blank')}
-                                                                        className="bg-white/5 border-amber-400/30 text-amber-200 hover:bg-amber-400/20 hover:text-amber-100 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
+                                                                        className="bg-white border-slate-200 text-slate-800 hover:bg-slate-50 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
                                                                     >
-                                                                        <Printer className="h-3.5 w-3.5 mr-1.5" />
+                                                                        <Printer className="h-3.5 w-3.5 mr-1.5 text-indigo-600" />
                                                                         View / Print
                                                                     </Button>
 
@@ -3672,9 +3705,9 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                         size="sm"
                                                                         variant="outline"
                                                                         onClick={() => downloadPurchaseInvoicePDF(inv)}
-                                                                        className="bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20 hover:text-amber-100 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
+                                                                        className="bg-white border-slate-200 text-slate-800 hover:bg-slate-50 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
                                                                     >
-                                                                        <Download className="h-3.5 w-3.5 mr-1.5" />
+                                                                        <Download className="h-3.5 w-3.5 mr-1.5 text-slate-700" />
                                                                         Download PDF
                                                                     </Button>
 
@@ -3682,7 +3715,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                         size="sm"
                                                                         variant="outline"
                                                                         onClick={() => shareHistoryPurchaseOnWhatsApp(inv)}
-                                                                        className="bg-[#25D366]/10 border-[#25D366]/30 text-[#25D366] hover:bg-[#25D366]/20 hover:text-green-300 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
+                                                                        className="bg-[#25D366]/10 border-[#25D366]/30 text-[#128C7E] hover:bg-[#25D366]/20 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
                                                                     >
                                                                         <Share2 className="h-3.5 w-3.5 mr-1.5" />
                                                                         Share
@@ -3692,7 +3725,7 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                                                                         size="sm"
                                                                         variant="outline"
                                                                         onClick={() => deletePurchaseInvoice(inv._id || inv.billNo)}
-                                                                        className="bg-rose-500/10 border-rose-500/30 text-rose-300 hover:bg-rose-500/20 hover:text-rose-100 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
+                                                                        className="bg-rose-50 border-rose-200 text-rose-600 hover:bg-rose-100 text-xs rounded-xl flex items-center px-3 py-1.5 font-medium transition-colors"
                                                                     >
                                                                         <Trash2 className="h-3.5 w-3.5 mr-1.5" />
                                                                         Delete
@@ -3711,96 +3744,113 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                     </TabsContent>
 
                     <TabsContent value="voice">
-                        <Card className="backdrop-blur-2xl bg-white/10 border border-violet-400/20 rounded-3xl overflow-hidden relative">
-                            <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-violet-500/50 to-transparent"></div>
-                            <CardHeader className="pb-4">
-                                <CardTitle className="text-2xl font-bold text-violet-100 flex items-center gap-3">
-                                    <div className="p-2 bg-violet-500/20 rounded-lg">
-                                        <Mic className="h-6 w-6 text-violet-400" />
+                        <Card className="liquid-panel overflow-hidden rounded-[36px] border-white/55 p-8 shadow-sm">
+                            <h2 className="text-2xl font-semibold tracking-tight text-slate-950 mb-4 flex items-center gap-3">
+                                <Mic className="h-6 w-6 text-slate-900" />
+                                Voice Inventory Sales
+                            </h2>
+                            <p className="text-slate-600 mb-8">
+                                Dictate sales to process them automatically (e.g., "Sell 5 units of [Item Name]")
+                            </p>
+
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                                <div className="space-y-6">
+                                    <div className="border border-slate-200 rounded-[24px] p-12 text-center bg-slate-50">
+                                        <div className="flex flex-col items-center gap-6">
+                                            <VoiceButton
+                                                onTranscript={(text) => setTranscript(prev => prev + " " + text)}
+                                                onClear={() => setTranscript("")}
+                                                size="lg"
+                                                className="scale-150 mb-4"
+                                            />
+                                            <div>
+                                                <p className="text-xl font-bold text-slate-900 mb-2">Hold the mic to speak</p>
+                                                <p className="text-sm text-slate-500">
+                                                    Try: "Sell 2 MacBook Pro" or "Sell 10 units of Office Chairs"
+                                                </p>
+                                            </div>
+                                        </div>
                                     </div>
-                                    Voice Inventory Sales
-                                </CardTitle>
-                                <CardDescription className="text-violet-300/70">
-                                    Dictate sales to process them automatically (e.g., "Sell 5 units of [Item Name]")
-                                </CardDescription>
-                            </CardHeader>
-                            <CardContent className="space-y-6">
+
+                                    <div className="flex gap-3">
+                                        <button
+                                            type="button"
+                                            onClick={handleVoiceApply}
+                                            disabled={isProcessingVoice || !transcript.trim()}
+                                            className={`flex-1 h-14 rounded-full font-bold flex items-center justify-center gap-3 transition-all duration-300 ${
+                                                isProcessingVoice || !transcript.trim()
+                                                    ? "bg-slate-100 text-slate-400 cursor-not-allowed"
+                                                    : "bg-slate-950 text-white hover:bg-slate-800"
+                                            }`}
+                                        >
+                                            {isProcessingVoice ? (
+                                                <>
+                                                    <Loader2 className="h-5 w-5 animate-spin" />
+                                                    Processing Sales...
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <Save className="h-5 w-5" />
+                                                    Apply Voice Sales
+                                                </>
+                                            )}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setTranscript("")}
+                                            className="px-6 py-4 bg-white border border-slate-200 text-slate-800 rounded-[24px] font-medium hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition-colors"
+                                        >
+                                            Clear
+                                        </button>
+                                    </div>
+                                </div>
+
                                 <div className="space-y-4">
-                                    <div className="flex justify-between items-center">
-                                        <Label className="text-violet-200 font-medium">Live Transcript</Label>
-                                        <VoiceButton
-                                            onTranscript={(text) => setTranscript(prev => prev + " " + text)}
-                                            onClear={() => setTranscript("")}
+                                    <label className="block text-sm font-semibold text-slate-800">Live Transcript Preview</label>
+                                    <div className="border border-slate-200 rounded-[24px] p-6 bg-slate-50 min-h-[300px]">
+                                        <textarea
+                                            value={transcript}
+                                            onChange={(e) => setTranscript(e.target.value)}
+                                            placeholder="Speak now or type commands here... e.g. 'Sell 2 MacBook Pro'"
+                                            className="w-full h-full min-h-[250px] bg-transparent text-slate-900 font-medium resize-none focus:outline-none placeholder:text-slate-400"
                                         />
                                     </div>
-                                    <textarea
-                                        value={transcript}
-                                        onChange={(e) => setTranscript(e.target.value)}
-                                        placeholder="Speak now or type commands here... e.g. 'Sell 2 MacBook Pro'"
-                                        className="w-full h-48 bg-white/5 border border-violet-400/20 rounded-2xl p-6 text-violet-100 placeholder:text-violet-300/20 focus:outline-none focus:ring-2 focus:ring-violet-500/40 transition-all resize-none text-lg leading-relaxed"
-                                    />
                                 </div>
+                            </div>
 
-                                <div className="flex gap-4">
-                                    <Button
-                                        onClick={handleVoiceApply}
-                                        disabled={isProcessingVoice || !transcript.trim()}
-                                        className="flex-1 bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 text-white font-bold h-14 rounded-2xl shadow-lg shadow-violet-500/20 transition-all active:scale-[0.98]"
-                                    >
-                                        {isProcessingVoice ? (
-                                            <>
-                                                <Loader2 className="h-5 w-5 animate-spin mr-2" />
-                                                Processing Sales...
-                                            </>
-                                        ) : (
-                                            <>
-                                                <Save className="h-5 w-5 mr-2" />
-                                                Apply Voice Sales
-                                            </>
-                                        )}
-                                    </Button>
-                                    <Button
-                                        variant="outline"
-                                        onClick={() => setTranscript("")}
-                                        className="h-14 px-8 border-violet-400/20 text-violet-300 hover:bg-white/5 rounded-2xl"
-                                    >
-                                        Clear
-                                    </Button>
-                                </div>
-
-                                <div className="p-4 bg-violet-500/5 rounded-2xl border border-violet-400/10">
-                                    <h4 className="text-sm font-semibold text-violet-300 mb-2 flex items-center gap-2">
-                                        <Shield className="h-4 w-4" /> Usage Tips:
-                                    </h4>
-                                    <ul className="text-xs text-violet-300/60 space-y-1 ml-6 list-disc">
-                                        <li>"Sell 10 units of Office Chairs"</li>
-                                        <li>"Sale 5 MacBook Pro"</li>
-                                        <li>"Sell 2 quantities of SKU-101"</li>
-                                        <li>You can chain multiple commands by saying "and" or using dots.</li>
-                                    </ul>
-                                </div>
-                            </CardContent>
+                            <div className="mt-8 p-5 rounded-[24px] bg-slate-100/60 border border-slate-200">
+                                <h3 className="text-lg font-bold text-slate-900 mb-3 flex items-center gap-2">
+                                    <Shield className="h-4 w-4 text-slate-700" />
+                                    Voice Command Tips
+                                </h3>
+                                <ul className="text-xs text-slate-700 space-y-1 ml-5 list-disc">
+                                    <li>"Sell 10 units of Office Chairs"</li>
+                                    <li>"Sale 5 MacBook Pro"</li>
+                                    <li>"Sell 2 quantities of SKU-101"</li>
+                                    <li>You can chain multiple commands by saying "and" or using dots.</li>
+                                </ul>
+                            </div>
                         </Card>
                     </TabsContent>
                 </Tabs>
                 <AlertDialog open={isItemDeleteDialogOpen} onOpenChange={setIsItemDeleteDialogOpen}>
-                    <AlertDialogContent className="bg-slate-900/95 backdrop-blur-xl border-emerald-500/20 text-emerald-50 max-w-md rounded-3xl">
+                    <AlertDialogContent className="bg-white border border-slate-200 text-slate-950 max-w-md rounded-[28px] shadow-2xl">
                         <AlertDialogHeader>
-                            <AlertDialogTitle className="text-2xl font-bold flex items-center gap-2">
-                                <Trash2 className="h-6 w-6 text-red-400" />
+                            <AlertDialogTitle className="text-2xl font-bold flex items-center gap-2 text-slate-950">
+                                <Trash2 className="h-6 w-6 text-rose-600" />
                                 Delete Item?
                             </AlertDialogTitle>
-                            <AlertDialogDescription className="text-emerald-200/60 text-base">
+                            <AlertDialogDescription className="text-slate-600 text-base">
                                 This action cannot be undone. This will permanently delete the item from your inventory.
                             </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter className="gap-3 mt-6">
-                            <AlertDialogCancel className="bg-white/5 border-emerald-500/20 text-emerald-100 hover:bg-white/10 hover:text-white rounded-xl h-12 px-6">
+                            <AlertDialogCancel className="bg-white border border-slate-200 text-slate-800 hover:bg-slate-100 rounded-full h-11 px-6">
                                 Cancel
                             </AlertDialogCancel>
                             <AlertDialogAction
                                 onClick={confirmDeleteItem}
-                                className="bg-gradient-to-r from-red-600 to-pink-600 hover:from-red-500 hover:to-pink-500 text-white border-0 rounded-xl h-12 px-6 font-bold shadow-lg shadow-red-500/20"
+                                className="bg-rose-600 hover:bg-rose-700 text-white border-0 rounded-full h-11 px-6 font-bold shadow-sm"
                             >
                                 Delete Permanently
                             </AlertDialogAction>
@@ -3809,23 +3859,23 @@ Balance: ${purchaseInvoice.balance.toFixed(2)}`;
                 </AlertDialog>
 
                 <AlertDialog open={isCategoryDeleteDialogOpen} onOpenChange={setIsCategoryDeleteDialogOpen}>
-                    <AlertDialogContent className="bg-slate-900/95 backdrop-blur-xl border-emerald-500/20 text-emerald-50 max-w-md rounded-3xl">
+                    <AlertDialogContent className="bg-white border border-slate-200 text-slate-950 max-w-md rounded-[28px] shadow-2xl">
                         <AlertDialogHeader>
-                            <AlertDialogTitle className="text-2xl font-bold flex items-center gap-2">
-                                <Trash2 className="h-6 w-6 text-red-400" />
+                            <AlertDialogTitle className="text-2xl font-bold flex items-center gap-2 text-slate-950">
+                                <Trash2 className="h-6 w-6 text-rose-600" />
                                 Delete Category?
                             </AlertDialogTitle>
-                            <AlertDialogDescription className="text-emerald-200/60 text-base">
+                            <AlertDialogDescription className="text-slate-600 text-base">
                                 Are you sure you want to delete this category? This action cannot be undone.
                             </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter className="gap-3 mt-6">
-                            <AlertDialogCancel className="bg-white/5 border-emerald-500/20 text-emerald-100 hover:bg-white/10 hover:text-white rounded-xl h-12 px-6">
+                            <AlertDialogCancel className="bg-white border border-slate-200 text-slate-800 hover:bg-slate-100 rounded-full h-11 px-6">
                                 Cancel
                             </AlertDialogCancel>
                             <AlertDialogAction
                                 onClick={confirmDeleteCategory}
-                                className="bg-gradient-to-r from-red-600 to-pink-600 hover:from-red-500 hover:to-pink-500 text-white border-0 rounded-xl h-12 px-6 font-bold shadow-lg shadow-red-500/20"
+                                className="bg-rose-600 hover:bg-rose-700 text-white border-0 rounded-full h-11 px-6 font-bold shadow-sm"
                             >
                                 Delete Category
                             </AlertDialogAction>
