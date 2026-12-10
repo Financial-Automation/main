@@ -3,7 +3,10 @@ import {
   DateRangePreset,
 } from "../types/analytics.types";
 
-const API_BASE = import.meta.env.VITE_API_URL || "";
+const RAW_API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+const ANALYTICS_BASE = RAW_API_BASE.endsWith("/api")
+  ? `${RAW_API_BASE}/analytics`
+  : `${RAW_API_BASE}/api/analytics`;
 
 const getAuthHeaders = (): HeadersInit => {
   const token = localStorage.getItem("token");
@@ -24,7 +27,7 @@ export const fetchAnalyticsDashboard = async (
     params.set("endDate", customEnd);
   }
 
-  const res = await fetch(`${API_BASE}/api/analytics/dashboard?${params.toString()}`, {
+  const res = await fetch(`${ANALYTICS_BASE}/dashboard?${params.toString()}`, {
     method: "GET",
     headers: getAuthHeaders(),
     credentials: "include",
@@ -53,7 +56,7 @@ export const trackEvent = async (payload: {
     const token = localStorage.getItem("token");
     if (!token) return;
 
-    await fetch(`${API_BASE}/api/analytics/track`, {
+    await fetch(`${ANALYTICS_BASE}/track`, {
       method: "POST",
       headers: getAuthHeaders(),
       credentials: "include",
