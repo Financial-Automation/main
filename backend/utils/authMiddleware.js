@@ -522,3 +522,60 @@ export const requireOwner = (req, res, next) => {
   }
   return next();
 };
+
+const parseCookieValue = (cookieHeader, name) => {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(";");
+  for (const part of parts) {
+    const [k, ...rest] = part.trim().split("=");
+    if (k === name) {
+      return decodeURIComponent(rest.join("="));
+    }
+  }
+  return null;
+};
+
+/**
+ * Middleware: independent authentication for /api/analytics/* using HTTP-only `analytics_token` cookie.
+ * Returns 401 if unauthenticated/expired, 403 if authenticated user lacks owner/analytics permission.
+ */
+export const requireAnalyticsAuth = async (req, res, next) => {
+  try {
+    const token = parseCookieValue(req.headers.cookie, "analytics_token");
+    if (!token) {
+      return res.status(401).json({ error: "Analytics authentication required" });
+    }
+
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      return res.status(500).json({ error: "Server configuration error" });
+    }
+
+    let decoded;
+    try {
+      decoded = jwt.verify(token, secret);
+    } catch {
+      return res.status(401).json({ error: "Invalid or expired analytics session" });
+    }
+
+    if (!decoded || decoded.scope !== "analytics" || !decoded.id) {
+      return res.status(401).json({ error: "Invalid analytics session scope" });
+    }
+
+    const User = mongoose.model("User");
+    const user = await User.findById(decoded.id).select("-password").lean();
+    if (!user) {
+      return res.status(401).json({ error: "Analytics user not found" });
+    }
+
+    if (!isOwnerUser(user)) {
+      return res.status(403).json({ error: "Forbidden: Owner access only" });
+    }
+
+    req.analyticsUser = user;
+    return next();
+  } catch (error) {
+    console.error("Analytics auth error:", error);
+    return res.status(401).json({ error: "Authentication failed" });
+  }
+};

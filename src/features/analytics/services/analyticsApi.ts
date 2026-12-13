@@ -16,6 +16,51 @@ const getAuthHeaders = (): HeadersInit => {
   };
 };
 
+export interface AnalyticsUser {
+  email: string;
+  name: string;
+  role: string;
+}
+
+export const checkAnalyticsSession = async (): Promise<{
+  authenticated: boolean;
+  user?: AnalyticsUser;
+}> => {
+  const res = await fetch(`${ANALYTICS_BASE}/me`, {
+    method: "GET",
+    credentials: "include",
+  });
+  if (!res.ok) {
+    return { authenticated: false };
+  }
+  return res.json();
+};
+
+export const loginAnalytics = async (
+  identifier: string,
+  password: string
+): Promise<{ authenticated: boolean; user: AnalyticsUser }> => {
+  const res = await fetch(`${ANALYTICS_BASE}/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ identifier, password }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Login failed (${res.status})`);
+  }
+  return data;
+};
+
+export const logoutAnalytics = async (): Promise<void> => {
+  await fetch(`${ANALYTICS_BASE}/logout`, {
+    method: "POST",
+    credentials: "include",
+  }).catch(() => {});
+};
+
 export const fetchAnalyticsDashboard = async (
   range: DateRangePreset,
   customStart?: string,
@@ -29,7 +74,6 @@ export const fetchAnalyticsDashboard = async (
 
   const res = await fetch(`${ANALYTICS_BASE}/dashboard?${params.toString()}`, {
     method: "GET",
-    headers: getAuthHeaders(),
     credentials: "include",
   });
 

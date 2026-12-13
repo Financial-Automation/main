@@ -1,10 +1,15 @@
-import { Navigate } from "react-router-dom";
-import { Loader2, RefreshCw, AlertCircle, BarChart3 } from "lucide-react";
-import { useSubscription } from "@/contexts/SubscriptionContext";
+import { useState, useEffect } from "react";
+import { Loader2, RefreshCw, AlertCircle, BarChart3, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAnalytics } from "../hooks/useAnalytics";
 import { DateRangePreset } from "../types/analytics.types";
+import {
+  checkAnalyticsSession,
+  logoutAnalytics,
+  AnalyticsUser,
+} from "../services/analyticsApi";
+import { AnalyticsLoginForm } from "../components/AnalyticsLoginForm";
 import { UserOverviewCards } from "../components/UserOverviewCards";
 import { UserGrowthCharts } from "../components/UserGrowthCharts";
 import { FeatureUsageSection } from "../components/FeatureUsageSection";
@@ -20,8 +25,13 @@ const RANGE_OPTIONS: { value: DateRangePreset; label: string }[] = [
   { value: "custom", label: "Custom Range" },
 ];
 
-export default function AnalyticsDashboard() {
-  const { user, loading: authLoading } = useSubscription();
+function AnalyticsDashboardContent({
+  analyticsUser,
+  onLogout,
+}: {
+  analyticsUser: AnalyticsUser;
+  onLogout: () => void;
+}) {
   const {
     range,
     setRange,
@@ -35,18 +45,6 @@ export default function AnalyticsDashboard() {
     refresh,
   } = useAnalytics();
 
-  if (authLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
-  }
-
-  if (!user || user.role !== "owner") {
-    return <Navigate to="/dashboard" replace />;
-  }
-
   return (
     <div className="container mx-auto max-w-7xl px-4 py-6 space-y-6">
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -58,7 +56,7 @@ export default function AnalyticsDashboard() {
             </h1>
           </div>
           <p className="text-sm text-muted-foreground mt-1">
-            Owner-only product usage, user growth, and engagement metrics.
+            Signed in as <span className="font-medium text-foreground">{analyticsUser.email}</span>
           </p>
         </div>
 
@@ -75,6 +73,10 @@ export default function AnalyticsDashboard() {
           ))}
           <Button size="sm" variant="ghost" onClick={refresh} disabled={loading}>
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          </Button>
+          <Button size="sm" variant="outline" onClick={onLogout}>
+            <LogOut className="h-4 w-4 mr-1.5" />
+            Logout
           </Button>
         </div>
       </div>
@@ -133,5 +135,53 @@ export default function AnalyticsDashboard() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function AnalyticsDashboard() {
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [analyticsUser, setAnalyticsUser] = useState<AnalyticsUser | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    checkAnalyticsSession()
+      .then((res) => {
+        if (!active) return;
+        if (res.authenticated && res.user) {
+          setAnalyticsUser(res.user);
+        } else {
+          setAnalyticsUser(null);
+        }
+      })
+      .finally(() => {
+        if (active) setCheckingSession(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleLogout = async () => {
+    await logoutAnalytics();
+    setAnalyticsUser(null);
+  };
+
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  if (!analyticsUser) {
+    return <AnalyticsLoginForm onSuccess={(u) => setAnalyticsUser(u)} />;
+  }
+
+  return (
+    <AnalyticsDashboardContent
+      analyticsUser={analyticsUser}
+      onLogout={handleLogout}
+    />
   );
 }
