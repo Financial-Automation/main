@@ -107,6 +107,7 @@ import inventoryRoutes from "./routes/inventoryRoutes.js";
 import bankReconciliationRoutes from "./routes/bankReconciliationRoutes.js";
 import fraudDetectionRoutes from "./routes/fraudDetectionRoutes.js";
 import analyticsRoutes from "./routes/analyticsRoutes.js";
+import { recordEvent } from "./services/analyticsService.js";
 import invoiceRoutes from "./routes/invoiceRoutes.js";
 import invoiceSummaryRoutes from "./routes/invoiceSummaryRoutes.js";
 import aiRoutes from "./routes/aiRoutes.js";
@@ -541,6 +542,9 @@ app.post("/api/signin", async (req, res) => {
 
     const secret = process.env.JWT_SECRET || JWT_SECRET;
     const token = jwt.sign({ id: user._id, role: authenticatedRole }, secret, { expiresIn: "7d" });
+
+    // Non-blocking login session tracking for Analytics
+    recordEvent({ userId: user._id, eventType: "login", module: "auth" }).catch(() => {});
 
     res.json({
       success: true,
