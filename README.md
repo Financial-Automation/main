@@ -1,4 +1,16 @@
-# Welcome to your Lovable project
+
+
+# Repository Moved
+
+This repository has moved to a new location.
+
+**Please use the new repository for all future development:**
+
+https://github.com/subburaj285/financial-automation-project
+
+All developers are requested to clone the new repository and accept the new collaboration invitation.
+
+Please do not push any new changes to this old repository.
 
 ## Project info
 
